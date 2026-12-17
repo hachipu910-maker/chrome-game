@@ -90,7 +90,7 @@ func _ready() -> void:
 	avatar.name = "FirstPersonAvatar"
 	avatar.set_script(preload("res://avatar.gd"))
 	avatar.set("game",self)
-	body.add_child(avatar)
+	camera.add_child(avatar)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Control.new()
