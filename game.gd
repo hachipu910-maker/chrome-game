@@ -86,6 +86,11 @@ func _ready() -> void:
 	camera.far = 100.0
 	head.add_child(camera)
 	camera.current = true
+	var avatar := Node3D.new()
+	avatar.name = "FirstPersonAvatar"
+	avatar.set_script(preload("res://avatar.gd"))
+	avatar.set("game",self)
+	body.add_child(avatar)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud = Control.new()
@@ -293,12 +298,9 @@ func try_auto_step(direction: Vector3, dt: float) -> bool:
 	var across := Vector3(sample.x-feet.x,0.0,sample.z-feet.z)
 	if body.test_move(body.global_transform,lift) or body.test_move(raised,across):
 		return false
-	# Raise the collision capsule without launching it. The inverse
-	# camera offset smooths the visual rise while horizontal travel
-	# continues at the requested walking/running speed.
+	# Raise the capsule and camera together without a jump or visual lag.
 	body.move_and_collide(lift)
 	var rise: float = body.global_position.y-feet.y
-	camera.position.y -= rise
 	if rise < height+AUTO_STEP_CLEARANCE-0.015:
 		return false
 	step_forward = forward
