@@ -1,21 +1,20 @@
-# CHROME / TIME TRIAL — ENDURANCE 01
+# CHROME / TIME TRIAL — CIRCUIT 01
 
-Godot / Xogot. Open project.godot and run the main scene.
+Open project.godot in Godot / Xogot and run the main scene.
 
-The current prototype has one 484 m time-trial course with 26 ordered gates, automatic timing, a local personal best, immediate retry and automatic reset after falling. No third-party assets or city-generation scripts are required.
+One roughly 474 m continuous time-trial route: 20 ordered gates, four connected sectors, three right-angle turns, automatic timing, a separate local best, immediate retry and fall reset. No third-party assets.
+
+- A: hurdles, long wall-run gap, climb to the high deck.
+- B: low tunnel, narrow direct island or wider offset pads, descending jump.
+- C: two tower ascents, descending alternating jumps.
+- D: opposite-side wall-run gap, descent, vault/bypass choice, precision landing and final slide.
+
+Gates follow the direction of each sector. The HUD points toward the next gate and displays the horizontal distance. Both branch routes merge at the same gate; no action counters are required.
 
 ## Controls
+Touch: left stick (full deflection to sprint), right drag to look, JUMP, SLIDE, RETRY. SLIDE detaches from side-wall running without jumping. Keyboard: WASD, Shift, Space, C, R; mouse drag to look. Wall-running, wall climbing, wall kicks, double jumps, sliding, mantle and low steps are retained.
 
-- Touch: left stick (full deflection to sprint), right drag to look, JUMP, SLIDE, RETRY. Press SLIDE during a side wall run to detach without jumping.
-- Keyboard: WASD, Shift, Space, C, R; mouse drag to look.
-- Movement includes wall running, wall climbing, wall kicks, double jumps, sliding, mantle and automatic low steps.
+## Source
+game.gd: movement and camera. time_attack.gd: route, gates and timing. hud.gd: input and movement HUD. avatar.gd: first-person arms. main.tscn and project.godot: project setup. The independent browser ADV remains available.
 
-## Godot source
-
-- game.gd: movement, physics, camera and reset.
-- time_attack.gd: course geometry, gates, timing, best-time storage.
-- hud.gd: input and movement HUD.
-- avatar.gd: first-person arms and animation.
-- main.tscn and project.godot: scene and project setup.
-
-The earlier city prototype remains in Git history. The independent browser ADV (index.html) is retained. ENDURANCE 01 traversal and Xogot performance have not been verified on-device.
+Route traversal, shortcut prevention and performance have not been verified on Xogot hardware.
