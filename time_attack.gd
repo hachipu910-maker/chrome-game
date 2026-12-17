@@ -1,37 +1,14 @@
 extends Node3D
 # Time attack prototype: no external assets, no changes to player movement.
-const GATES: Array[Vector3] = [
-	Vector3(0,0,4),
-	Vector3(-2,2.6,-20),
-	Vector3(1,2.6,-54),
-	Vector3(4,3.4,-66),
-	Vector3(0,3.4,-80),
-	Vector3(0,9.4,-100),
-	Vector3(3,9.4,-115),
-	Vector3(-3,11.5,-130),
-	Vector3(2,10,-145),
-	Vector3(2,10,-161),
-	Vector3(-2,12.4,-185),
-	Vector3(2,12.4,-219),
-	Vector3(-3,13.4,-235),
-	Vector3(0,18.4,-253),
-	Vector3(3,16.4,-270),
-	Vector3(-3,16.4,-285),
-	Vector3(0,14.4,-301),
-	Vector3(0,16.9,-326),
-	Vector3(-1,16.9,-360),
-	Vector3(3,17.9,-375),
-	Vector3(-2,17,-390),
-	Vector3(0,22,-409),
-	Vector3(0,20,-426),
-	Vector3(4,21.5,-446),
-	Vector3(-3,22,-463),
-	Vector3(0,22,-480)
-]
-const GATE_WIDTHS: Array[float] = [3.2,1.6,2.7,1.25,1.8,1.7,1.1,1.7,1.5,1.8,1.9,2.7,1.5,2,1.6,1.5,1.8,1.9,2.7,1.5,1.5,2,1.8,1.5,1.5,2.7]
-const GATE_HEIGHTS: Array[float] = [4.5,2.6,2.6,2.5,1.08,2.6,2.4,2.6,2.6,1.08,2.6,2.6,2.6,2.6,2.6,2.6,1.08,2.6,2.6,2.6,2.6,2.6,1.08,2.6,2.6,2.6]
-const GATE_NAMES: Array[String] = ["START","DOUBLE JUMP","WALL RUN","SIDE JUMP","SLIDE","WALL CLIMB","PRECISION JUMP","RIDGE","DROP JUMP","SLIDE","DOUBLE JUMP","WALL RUN","SIDE JUMP","WALL CLIMB","DROP JUMP","PRECISION JUMP","SLIDE","DOUBLE JUMP","WALL RUN","SIDE JUMP","PRECISION JUMP","WALL CLIMB","SLIDE","SIDE JUMP","PRECISION JUMP","FINISH"]
-const SAVE_PATH: String = "user://chrome_time_attack_endurance_01.cfg"
+const SAVE_PATH: String = "user://chrome_time_attack_circuit_01.cfg"
+var gates: Array[Vector3] = []
+var gate_widths: Array[float] = []
+var gate_heights: Array[float] = []
+var gate_names: Array[String] = []
+var gate_directions: Array[Vector3] = []
+var section_origin := Vector3.ZERO
+var section_yaw: float = 0.0
+var section_basis := Basis.IDENTITY
 var game: Node3D
 var next_gate: int = 0
 var started_ms: int = 0
@@ -64,11 +41,13 @@ func block(at: Vector3, dims: Vector3, mat: StandardMaterial3D, solid: bool = tr
 	var visual := MeshInstance3D.new()
 	visual.mesh = mesh
 	visual.material_override = mat
-	visual.position = at
+	visual.position = section_origin+section_basis*at
+	visual.rotation.y = section_yaw
 	add_child(visual)
 	if solid:
 		var body := StaticBody3D.new()
-		body.position = at
+		body.position = section_origin+section_basis*at
+		body.rotation.y = section_yaw
 		add_child(body)
 		var shape := BoxShape3D.new()
 		shape.size = dims
@@ -80,6 +59,19 @@ func platform(x: float, z: float, top: float, width: float, length: float) -> vo
 	block(Vector3(x,top-0.5,z),Vector3(width,1.0,length),deck)
 	for side in [-1.0,1.0]:
 		block(Vector3(x+float(side)*(width*0.5-0.15),top+0.008,z),Vector3(0.15,0.016,length),edge,false)
+
+func section(at: Vector3, yaw: float) -> void:
+	section_origin = at
+	section_yaw = yaw
+	section_basis = Basis(Vector3.UP,yaw)
+
+func gate(at: Vector3, half_width: float, height: float, title: String) -> void:
+	gates.append(section_origin+section_basis*at)
+	gate_widths.append(half_width)
+	gate_heights.append(height)
+	gate_names.append(title)
+	gate_directions.append(section_basis*Vector3.FORWARD)
+	make_gate(at,half_width,height)
 
 func make_gate(at: Vector3, half_width: float, height: float) -> void:
 	var m := material(Color("#526173"),true)
@@ -129,48 +121,74 @@ func _ready() -> void:
 	deck = material(Color("#465365"))
 	edge = material(Color("#a6bdcf"))
 	wall = material(Color("#537587"))
-	# ENDURANCE 01. All movement challenges are physical; no action flags required.
-	platform(0,3,0,10,18)
-	platform(-2,-20,2.6,5.5,8)
-	# 26 m open gap. The wall is reachable after takeoff and ends before landing.
-	wall_gap(-4.65,2.6,-24.0,-50.0)
-	platform(1,-54,2.6,8,8)
-	platform(4,-66,3.4,3.5,5)
-	platform(0,-80,3.4,6,15)
-	slide_tunnel(0,-80,3.4,6)
-	climb_tower(0,-100,9.4,6.5,14)
-	platform(3,-115,9.4,3,6)
-	platform(-3,-130,11.5,4.5,8)
-	# Descending and lateral jumps feed into another roofed wall-run gap.
-	platform(2,-145,10,4.5,8)
-	platform(2,-161,10,6,19)
-	slide_tunnel(2,-161,10,6)
-	platform(-2,-185,12.4,6,8)
-	wall_gap(-5.0,12.4,-189.0,-214.0)
-	platform(2,-219,12.4,8,10)
-	platform(-3,-235,13.4,4.5,8)
-	climb_tower(0,-253,18.4,6.5,12)
-	platform(3,-270,16.4,4.5,8)
-	platform(-3,-285,16.4,4.0,7)
-	platform(0,-301,14.4,6,18)
-	slide_tunnel(0,-301,14.4,6)
-	# Reverse the wall orientation in the final section.
-	platform(0,-326,16.9,6,9)
-	wall_gap(3.6,16.9,-330.5,-355.0)
-	platform(-1,-360,16.9,8,10)
-	platform(3,-375,17.9,4.0,7)
-	platform(-2,-390,17,4.0,7)
-	climb_tower(0,-409,22,6.5,12)
-	platform(0,-426,20,6,18)
-	slide_tunnel(0,-426,20,6)
-	platform(4,-446,21.5,4,8)
-	platform(-3,-463,22,4,8)
-	platform(0,-480,22,8,16)
-	for i in range(GATES.size()):
-		make_gate(GATES[i],GATE_WIDTHS[i],GATE_HEIGHTS[i])
+	# CIRCUIT 01: four connected sectors, three turns, different movement rhythms.
+	# A: acceleration, hurdle choices, mandatory wall gap, high exit.
+	section(Vector3.ZERO,0.0)
+	platform(0,-8,0,10,40)
+	gate(Vector3(0,0,4),3.2,4.5,"START")
+	block(Vector3(0,0.32,-7),Vector3(6,0.64,1.1),wall)
+	block(Vector3(1.7,0.85,-16),Vector3(4.5,1.7,1.1),wall)
+	gate(Vector3(0,0,-22),3.5,2.6,"HURDLES")
+	wall_gap(-4.8,0,-28,-54)
+	platform(0,-60,0,10,12)
+	gate(Vector3(0,0,-60),4.0,3.2,"WALL EXIT")
+	# A genuine 6 m ascent; landing on the front face is intentional.
+	climb_tower(0,-79,6.0,8,12)
+	gate(Vector3(0,6,-79),3.2,2.6,"HIGH DECK")
+	platform(0,-96,6,12,22)
+	gate(Vector3(0,6,-94),4.4,2.6,"TURN RIGHT")
+	# B: 90-degree turn, tunnel, alternate routes, long descending jump.
+	section(Vector3(0,0,-100),-PI*0.5)
+	platform(0,-14,6,6,26)
+	slide_tunnel(0,-14,6,6)
+	gate(Vector3(0,6,-14),2.3,1.08,"SLIDE")
+	# Direct line: a narrow center island. Safer line: three wider offset pads.
+	# Both reconverge before the next gate, so either route is valid.
+	platform(0,-41,6,2.2,4.0)
+	platform(5.2,-31,6,4.0,7.0)
+	platform(7.8,-43,6,4.0,8.0)
+	platform(5.0,-52,6,4.0,7.0)
+	platform(0,-62,6,10,14)
+	gate(Vector3(0,6,-63),4.0,2.8,"ROUTES REJOIN")
+	platform(-3,-82,2,6,12)
+	gate(Vector3(-3,2,-82),2.4,3.5,"LONG DROP")
+	platform(0,-101,2,12,20)
+	gate(Vector3(0,2,-101),4.4,2.8,"TURN RIGHT")
+	# C: another turn, stacked towers, then a descending zigzag.
+	section(Vector3(105,0,-100),PI)
+	platform(0,-14,2,7,26)
+	climb_tower(0,-39,8.0,7.5,12)
+	gate(Vector3(0,8,-39),2.8,2.8,"TOWER ONE")
+	climb_tower(2,-56,13.0,7.5,12)
+	gate(Vector3(2,13,-56),2.8,2.8,"TOWER TWO")
+	platform(-4,-72,10,4.5,8)
+	gate(Vector3(-4,10,-72),1.8,3.2,"DIAGONAL DROP")
+	platform(4,-85,8,4.5,8)
+	gate(Vector3(4,8,-85),1.8,3.2,"REVERSE JUMP")
+	platform(0,-105,7,12,20)
+	gate(Vector3(0,7,-105),4.5,3.2,"TURN LEFT")
+	# D: 90-degree turn, opposite wall gap, descent and a speed finish.
+	section(Vector3(105,0,8),-PI*0.5)
+	platform(0,-13,7,10,24)
+	wall_gap(4.8,7,-25,-51)
+	platform(0,-58,7,10,14)
+	gate(Vector3(0,7,-58),4.0,3.0,"WALL EXIT")
+	platform(2,-78,4,6,12)
+	gate(Vector3(2,4,-78),2.5,3.5,"DROP")
+	platform(0,-96,4,10,24)
+	# Pick a fast central vault or the longer outside line.
+	block(Vector3(0,5.15,-96),Vector3(4.2,2.3,4.0),wall)
+	gate(Vector3(0,4,-105),4.0,3.0,"VAULT OR BYPASS")
+	platform(-2,-120,4,3.0,6)
+	gate(Vector3(-2,4,-120),1.1,2.6,"PRECISION")
+	platform(0,-147,0,8,30)
+	slide_tunnel(0,-143,0,8)
+	gate(Vector3(0,0,-143),3.0,1.08,"FINAL SLIDE")
+	block(Vector3(2.6,0.4,-151),Vector3(2.8,0.8,1.4),wall)
+	gate(Vector3(0,0,-157),3.0,3.0,"FINISH")
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
-		best_ms = int(cfg.get_value("endurance_01","best_ms",-1))
+		best_ms = int(cfg.get_value("circuit_01","best_ms",-1))
 	make_hud()
 	reset_run()
 
@@ -226,18 +244,22 @@ func update_gates() -> void:
 		if i < next_gate:
 			tint = Color("#72a68d")
 		elif i == next_gate:
-			tint = Color("#f0cb78") if i == GATES.size()-1 else Color("#62f2d7")
+			tint = Color("#f0cb78") if i == gates.size()-1 else Color("#62f2d7")
 		gate_materials[i].albedo_color = tint
 		gate_materials[i].emission = tint
 
 func passed_gate(from: Vector3, to: Vector3, index: int) -> bool:
-	var gate: Vector3 = GATES[index]
-	if from.z <= gate.z or to.z > gate.z:
+	var center: Vector3 = gates[index]
+	var forward: Vector3 = gate_directions[index]
+	var before: float = (from-center).dot(forward)
+	var after: float = (to-center).dot(forward)
+	if before >= 0.0 or after < 0.0:
 		return false
-	var fraction: float = (from.z-gate.z)/(from.z-to.z)
+	var fraction: float = -before/(after-before)
 	var crossing: Vector3 = from.lerp(to,fraction)
-	var max_height: float = 0.20 if GATE_HEIGHTS[index] < 1.2 else GATE_HEIGHTS[index]+0.05
-	return absf(crossing.x-gate.x) <= GATE_WIDTHS[index] and crossing.y >= gate.y-0.16 and crossing.y <= gate.y+max_height
+	var sideways: Vector3 = forward.cross(Vector3.UP)
+	var max_height: float = 0.20 if gate_heights[index] < 1.2 else gate_heights[index]+0.05
+	return absf((crossing-center).dot(sideways)) <= gate_widths[index] and crossing.y >= center.y-0.16 and crossing.y <= center.y+max_height
 
 func _physics_process(_dt: float) -> void:
 	if not is_instance_valid(game):
@@ -246,12 +268,12 @@ func _physics_process(_dt: float) -> void:
 	if not is_instance_valid(player):
 		return
 	var current: Vector3 = player.global_position
-	if not finished and next_gate < GATES.size() and passed_gate(previous_position,current,next_gate):
+	if not finished and next_gate < gates.size() and passed_gate(previous_position,current,next_gate):
 		var now: int = Time.get_ticks_msec()
 		if next_gate == 0:
 			started_ms = now
 			running = true
-		elif next_gate == GATES.size()-1:
+		elif next_gate == gates.size()-1:
 			finish_ms = maxi(1,now-started_ms)
 			running = false
 			finished = true
@@ -259,7 +281,7 @@ func _physics_process(_dt: float) -> void:
 				best_ms = finish_ms
 				record = true
 				var cfg := ConfigFile.new()
-				cfg.set_value("endurance_01","best_ms",best_ms)
+				cfg.set_value("circuit_01","best_ms",best_ms)
 				cfg.save(SAVE_PATH)
 		next_gate += 1
 		update_gates()
@@ -278,9 +300,27 @@ func update_hud() -> void:
 	if finished:
 		detail_label.text = ("NEW BEST" if record else "FINISH")+"  |  BEST "+time_text(best_ms)+"  |  RESET TO RETRY"
 	elif running:
-		detail_label.text = "%d/%d  %s  |  BEST %s" % [next_gate-1,GATES.size()-1,GATE_NAMES[next_gate],time_text(best_ms)]
+		detail_label.text = "%d/%d  %s  %s" % [next_gate-1,gates.size()-1,gate_names[next_gate],gate_hint()]
 	else:
-		detail_label.text = "ENDURANCE 01  |  CROSS START  |  BEST "+time_text(best_ms)
+		detail_label.text = "CIRCUIT 01  |  CROSS START  |  BEST "+time_text(best_ms)
+
+func gate_hint() -> String:
+	if not is_instance_valid(game) or next_gate >= gates.size():
+		return ""
+	var player := game.get("body") as CharacterBody3D
+	if not is_instance_valid(player):
+		return ""
+	var delta: Vector3 = gates[next_gate]-player.global_position
+	var relative: Vector3 = player.global_transform.basis.inverse()*delta
+	var angle: float = rad_to_deg(atan2(relative.x,-relative.z))
+	var heading: String = "AHEAD"
+	if absf(angle)>140.0:
+		heading = "BACK"
+	elif angle>30.0:
+		heading = "RIGHT"
+	elif angle< -30.0:
+		heading = "LEFT"
+	return "%s %dm" % [heading,roundi(Vector2(delta.x,delta.z).length())]
 
 func _process(_dt: float) -> void:
 	update_hud()
