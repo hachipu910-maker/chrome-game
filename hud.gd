@@ -155,7 +155,7 @@ func _draw() -> void:
 	var center := area()*0.5
 	draw_line(center-Vector2(6,0)*s,center+Vector2(6,0)*s,ink,1.5*s)
 	draw_line(center-Vector2(0,6)*s,center+Vector2(0,6)*s,ink,1.5*s)
-	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.14",20,tint)
+	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.15",20,tint)
 	var mode := motion_label()
 	var air_ready: bool = game.get("air_jump_ready")
 	label_at(Vector2(35,75)*s,"AIR JUMP READY" if air_ready else "AIR JUMP USED",13,tint if air_ready else ink)

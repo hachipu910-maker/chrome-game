@@ -1,8 +1,7 @@
 extends Node3D
 # Camera-space hands: no body, legs, physics shapes or imported assets.
-# A small displacement-driven gait keeps both hands in the lower view.
+# Large alternating run swings; stable air pose; synchronized mantle press.
 const RUN_PHASE_PER_METRE: float = 0.9
-const CLIMB_PHASE_PER_METRE: float = 1.25
 var game: Node3D
 var player: CharacterBody3D
 var hands: Array[Node3D] = []
@@ -22,7 +21,7 @@ func _ready() -> void:
 	for side in [-1,1]:
 		var x: float = float(side)
 		var hand := Node3D.new()
-		hand.position = Vector3(x*0.27,-0.25,-0.58)
+		hand.position = Vector3(x*0.27,-0.44,-0.58)
 		add_child(hand)
 		hands.append(hand)
 		# The short forearm leads into a clenched, angular glove.
@@ -64,45 +63,54 @@ func _process(dt: float) -> void:
 		moving_blend = 0.0
 	var climbing: bool = game.get("wall_climb")
 	var mantling: bool = game.get("mantle_active")
-	var running_wall: bool = game.get("wall_run")
-	var grounded := player.is_on_floor()
+	var on_step: bool = game.get("step_active")
+	var airborne: bool = climbing or (not player.is_on_floor() and not on_step)
 	var horizontal: float = Vector2(displacement.x,displacement.z).length()
-	var travelling: float = horizontal
-	if climbing:
-		travelling = maxf(0.0,displacement.y)
-		stride = fposmod(stride+travelling*CLIMB_PHASE_PER_METRE,TAU)
-	elif not mantling:
+	var running: bool = not airborne and not mantling
+	if running:
 		stride = fposmod(stride+horizontal*RUN_PHASE_PER_METRE,TAU)
-	var motion_speed: float = travelling/maxf(dt,0.001)
-	var target_blend: float = clampf(motion_speed/3.0,0.0,1.0)
-	moving_blend = lerpf(moving_blend,target_blend,1.0-exp(-7.0*dt))
-	var blend: float = 1.0-exp(-10.0*dt)
+	var speed: float = horizontal/maxf(dt,0.001)
+	var target_blend: float = clampf(speed/3.0,0.0,1.0) if running else 0.0
+	moving_blend = lerpf(moving_blend,target_blend,1.0-exp(-9.0*dt))
+	var blend: float = 1.0-exp(-14.0*dt)
+	var mantle_t: float = 0.0
+	if mantling:
+		mantle_t = float(game.get("mantle_progress"))
 	for i in range(2):
 		var side: float = -1.0 if i == 0 else 1.0
 		var phase: float = sin(stride+float(i)*PI)*moving_blend
-		var goal := Vector3(side*0.27,-0.25,-0.58)
+		var goal := Vector3(side*0.27,-0.44,-0.58)
 		var pitch: float = -0.10
 		var roll: float = side*0.08
-		if climbing:
-			goal.y = -0.05+phase*0.10
-			goal.z = -0.66-phase*0.055
-			pitch = 0.18+phase*0.12
-		elif mantling:
-			goal.y = -0.07
-			goal.z = -0.65
-			pitch = 0.28
-		elif running_wall:
-			goal.y += phase*0.035
-			goal.z -= phase*0.055
-			pitch += phase*0.10
-		elif grounded or horizontal > 0.001:
-			# At full dash this is about 1.5 cycles/s, not 8.4.
-			goal.y += phase*0.028
-			goal.z -= phase*0.045
-			pitch += phase*0.11
+		if mantling:
+			# Reach over the edge, then press both hands down together
+			# as the body lifts. The animation follows the actual mantle.
+			if mantle_t < 0.25:
+				var t: float = smoothstep(0.0,0.25,mantle_t)
+				goal = Vector3(side*0.27,lerpf(-0.12,0.17,t),lerpf(-0.77,-0.69,t))
+				pitch = lerpf(0.24,0.45,t)
+			else:
+				var t: float = smoothstep(0.25,0.90,mantle_t)
+				goal = Vector3(side*lerpf(0.27,0.32,t),lerpf(0.17,-0.52,t),lerpf(-0.69,-0.49,t))
+				pitch = lerpf(0.45,-0.60,t)
+			roll = side*0.04
+		elif airborne:
+			# Jumping and vertical wall climbing use the identical pose.
+			goal = Vector3(side*0.27,-0.12,-0.77)
+			pitch = 0.24
+			roll = side*0.04
 		else:
-			goal.y += 0.025
-			pitch = 0.05
-		hands[i].position = hands[i].position.lerp(goal,blend)
-		hands[i].rotation.x = lerpf(hands[i].rotation.x,pitch,blend)
-		hands[i].rotation.z = lerpf(hands[i].rotation.z,roll,blend)
+			# Opposite hands alternate between forward/up and back/down.
+			# The downstroke intentionally leaves the bottom of the view.
+			goal.y = -0.44+phase*0.29
+			goal.z = -0.58-phase*0.12
+			pitch = -0.08+phase*0.42
+			roll = side*(0.08+phase*0.04)
+		if mantling:
+			hands[i].position = goal
+			hands[i].rotation.x = pitch
+			hands[i].rotation.z = roll
+		else:
+			hands[i].position = hands[i].position.lerp(goal,blend)
+			hands[i].rotation.x = lerpf(hands[i].rotation.x,pitch,blend)
+			hands[i].rotation.z = lerpf(hands[i].rotation.z,roll,blend)

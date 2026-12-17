@@ -44,11 +44,17 @@ var wall_climb: bool:
 var mantle_active: bool:
 	get:
 		return state == MoveState.MANTLE
+var step_active: bool:
+	get:
+		return state == MoveState.STEP_UP
 var air_jump_ready: bool = true
 var air_jump_climb_ready: bool = false
 var step_end := Vector3.ZERO
 var step_forward := Vector3.ZERO
 var mantle_elapsed: float = 0.0
+var mantle_progress: float:
+	get:
+		return clampf(mantle_elapsed/MANTLE_DURATION,0.0,1.0)
 var mantle_start := Vector3.ZERO
 var mantle_lift := Vector3.ZERO
 var mantle_end := Vector3.ZERO
