@@ -2,20 +2,23 @@ extends Node3D
 
 const WALK: float = 5.0
 const DASH: float = 10.5
-const JUMP: float = 7.8
+const JUMP: float = 8.7
 const GRAVITY: float = 20.0
 const WALL_LIMIT: float = 1.4
 const CLIMB_SPEED: float = 5.8
 const CLIMB_LOOK_UP_DEG: float = 60.0
 const CLIMB_LOOK_TIME: float = 0.18
 const KICK_SIDE: float = 9.5
-const KICK_UP: float = 8.5
-const DOUBLE_JUMP: float = 7.2
+const KICK_UP: float = 9.5
+const DOUBLE_JUMP: float = 8.1
 const MANTLE_DURATION: float = 0.48
 const SLIDE_SPEED: float = 13.0
-const SLIDE_JUMP: float = 10.5
+const SLIDE_JUMP: float = 11.6
 const SLIDE_DURATION: float = 0.85
 const SLIDE_DRAG: float = 8.0
+const LANDING_SLIDE_SPEED: float = 14.0
+const LANDING_SLIDE_DURATION: float = 1.25
+const LANDING_SLIDE_DRAG: float = 6.0
 const SLIDE_HEIGHT: float = 0.90
 const STAND_HEIGHT: float = 1.80
 const SLIDE_EYE: float = 0.76
@@ -44,6 +47,8 @@ var slide_requested: bool = false
 var slide_queued: bool = false
 var slide_elapsed: float = 0.0
 var slide_speed: float = 0.0
+var slide_duration: float = SLIDE_DURATION
+var slide_drag: float = SLIDE_DRAG
 var slide_dir := Vector3.ZERO
 var slide_lean_input: float = 0.0
 var slide_arm_index: int = 0
@@ -242,7 +247,7 @@ func can_stand() -> bool:
 	stand_query.transform = at
 	return get_world_3d().direct_space_state.intersect_shape(stand_query,1).is_empty()
 
-func begin_slide(direction: Vector3, incoming: Vector3) -> void:
+func begin_slide(direction: Vector3, incoming: Vector3, from_landing: bool = false) -> void:
 	var horizontal := Vector3(incoming.x,0.0,incoming.z)
 	slide_dir = horizontal.normalized()
 	if slide_dir.length_squared() < 0.01:
@@ -255,7 +260,9 @@ func begin_slide(direction: Vector3, incoming: Vector3) -> void:
 	slide_requested = false
 	slide_queued = false
 	slide_elapsed = 0.0
-	slide_speed = maxf(SLIDE_SPEED,horizontal.length())
+	slide_speed = maxf(LANDING_SLIDE_SPEED if from_landing else SLIDE_SPEED,horizontal.length())
+	slide_duration = LANDING_SLIDE_DURATION if from_landing else SLIDE_DURATION
+	slide_drag = LANDING_SLIDE_DRAG if from_landing else SLIDE_DRAG
 	set_slide_shape(true)
 	body.velocity = slide_dir*slide_speed
 	body.velocity.y = -0.5
@@ -289,8 +296,8 @@ func advance_slide(dt: float, direction: Vector3) -> void:
 			return
 		jump_buffer = maxf(0.0,jump_buffer-dt)
 	slide_elapsed += dt
-	slide_speed = maxf(0.0,slide_speed-SLIDE_DRAG*dt)
-	var ending: bool = slide_elapsed >= SLIDE_DURATION or slide_speed < 3.0 or not grounded
+	slide_speed = maxf(0.0,slide_speed-slide_drag*dt)
+	var ending: bool = slide_elapsed >= slide_duration or slide_speed < 3.0 or not grounded
 	if ending and can_stand():
 		end_slide()
 		# Retain the current horizontal speed; regular air/ground control
@@ -322,7 +329,7 @@ func advance_slide(dt: float, direction: Vector3) -> void:
 		if can_stand():
 			end_slide()
 		else:
-			slide_elapsed = SLIDE_DURATION
+			slide_elapsed = slide_duration
 			slide_speed = 0.0
 	update_camera(dt)
 
@@ -330,6 +337,8 @@ func reset() -> void:
 	cancel_slide_input()
 	slide_elapsed = 0.0
 	slide_speed = 0.0
+	slide_duration = SLIDE_DURATION
+	slide_drag = SLIDE_DRAG
 	slide_dir = Vector3.ZERO
 	slide_lean_input = 0.0
 	slide_arm_index = 0
@@ -804,7 +813,7 @@ func _physics_process(dt: float) -> void:
 	# Give an intentional ground jump priority over automatic wall attachment.
 	var ground_jump: bool = jump_buffer > 0.0 and coyote > 0.0 and not wall_run
 	if grounded and not ground_jump and (slide_queued or (ground_slide_press and sprint)):
-		begin_slide(direction,body.velocity)
+		begin_slide(direction,body.velocity,slide_queued)
 		advance_slide(dt,direction)
 		return
 	if ground_jump:
@@ -850,7 +859,7 @@ func _physics_process(dt: float) -> void:
 		air_jump_ready = true
 		air_jump_climb_ready = false
 		if slide_queued:
-			begin_slide(direction,incoming)
+			begin_slide(direction,incoming,true)
 	elif not wall_run:
 		# Actual frontal collision on the second-jump frame may climb;
 		# other faces still obey the reattachment delay.
