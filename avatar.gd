@@ -1,10 +1,13 @@
 extends Node3D
 # Camera-space hands: no body, legs, physics shapes or imported assets.
-# Large alternating run swings; stable air pose; synchronized mantle press.
+# Shoulder/elbow-driven running arcs; stable air pose; synchronized mantle press.
 const RUN_PHASE_PER_METRE: float = 0.9
+const UPPER_LENGTH: float = 0.32
+const FOREARM_LENGTH: float = 0.34
 var game: Node3D
 var player: CharacterBody3D
 var hands: Array[Node3D] = []
+var upper_arms: Array[MeshInstance3D] = []
 var meshes: Dictionary = {}
 var materials: Dictionary = {}
 var previous_position := Vector3.ZERO
@@ -24,14 +27,17 @@ func _ready() -> void:
 		hand.position = Vector3(x*0.27,-0.44,-0.58)
 		add_child(hand)
 		hands.append(hand)
-		# The short forearm leads into a clenched, angular glove.
-		part(hand,Vector3(0,-0.042,0.13),Vector3(0.105,0.11,0.25),suit,Vector3(-0.22,0,0))
+		var upper := part(self,Vector3.ZERO,Vector3(0.13,1.0,0.14),suit)
+		upper.visible = false
+		upper_arms.append(upper)
+		# Straight forearm from elbow to glove, rotating with the wrist.
+		part(hand,Vector3(0,0,FOREARM_LENGTH*0.5),Vector3(0.105,0.11,FOREARM_LENGTH),suit)
 		part(hand,Vector3(0,0,-0.035),Vector3(0.115,0.10,0.13),glove)
 		part(hand,Vector3(0,0.044,-0.047),Vector3(0.10,0.026,0.09),plate)
 		part(hand,Vector3(-x*0.055,-0.021,-0.005),Vector3(0.043,0.061,0.073),glove)
 		part(hand,Vector3(0,0.035,0.065),Vector3(0.07,0.013,0.034),accent)
 
-func part(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color, angles: Vector3 = Vector3.ZERO) -> void:
+func part(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color, angles: Vector3 = Vector3.ZERO) -> MeshInstance3D:
 	if not meshes.has(dimensions):
 		var shape := BoxMesh.new()
 		shape.size = dimensions
@@ -51,6 +57,26 @@ func part(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color, angles
 	visual.position = at
 	visual.rotation = angles
 	parent.add_child(visual)
+	return visual
+
+func shoulder_position(side: float) -> Vector3:
+	return Vector3(side*0.29,-0.36,0.02)
+
+func update_upper_arm(i: int, side: float, active: bool) -> void:
+	var upper := upper_arms[i]
+	upper.visible = active
+	if not active:
+		return
+	var shoulder := shoulder_position(side)
+	var elbow := hands[i].position+hands[i].basis.z*FOREARM_LENGTH
+	var axis := elbow-shoulder
+	var length: float = axis.length()
+	if length < 0.001:
+		upper.visible = false
+		return
+	upper.position = (shoulder+elbow)*0.5
+	upper.quaternion = Quaternion(Vector3.UP,axis/length)
+	upper.scale = Vector3(1.0,length,1.0)
 
 func _process(dt: float) -> void:
 	if not is_instance_valid(player) or not is_instance_valid(game):
@@ -106,12 +132,18 @@ func _process(dt: float) -> void:
 			pitch = 0.24
 			roll = side*0.04
 		else:
-			# Opposite hands alternate between forward/up and back/down.
-			# The downstroke intentionally leaves the bottom of the view.
-			goal.y = -0.44+phase*0.29
-			goal.z = -0.58-phase*0.12
-			pitch = -0.08+phase*0.42
-			roll = side*(0.08+phase*0.04)
+			# Two linked segments pivot from the shoulder. The fist
+			# drives forward on one side while the opposite elbow
+			# retracts behind the view, instead of bobbing in place.
+			var swing: float = sin(stride+float(i)*PI)
+			var shoulder_angle: float = 0.35+swing*1.05
+			var forearm_angle: float = shoulder_angle+1.25-swing*0.15
+			var shoulder := shoulder_position(side)
+			var elbow := shoulder+Vector3(0,-cos(shoulder_angle),-sin(shoulder_angle))*UPPER_LENGTH
+			var wrist := elbow+Vector3(0,-cos(forearm_angle),-sin(forearm_angle))*FOREARM_LENGTH
+			goal = goal.lerp(wrist,moving_blend)
+			pitch = lerpf(-0.10,forearm_angle-PI*0.5,moving_blend)
+			roll = lerpf(side*0.08,side*0.025,moving_blend)
 		if mantling:
 			hands[i].position = goal
 			hands[i].rotation.x = pitch
@@ -120,3 +152,4 @@ func _process(dt: float) -> void:
 			hands[i].position = hands[i].position.lerp(goal,blend)
 			hands[i].rotation.x = lerpf(hands[i].rotation.x,pitch,blend)
 			hands[i].rotation.z = lerpf(hands[i].rotation.z,roll,blend)
+		update_upper_arm(i,side,running and moving_blend > 0.08)
