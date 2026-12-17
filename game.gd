@@ -10,10 +10,11 @@ const KICK_SIDE: float = 9.5
 const KICK_UP: float = 8.5
 const DOUBLE_JUMP: float = 7.2
 const MANTLE_DURATION: float = 0.48
-# Low-step auto-hop settings (world units in metres).
+# Low-step traversal settings (world units in metres).
 const AUTO_STEP_MIN: float = 0.12
 const AUTO_STEP_MAX: float = 0.80
-const AUTO_STEP_MARGIN: float = 0.35
+const AUTO_STEP_CLEARANCE: float = 0.06
+const AUTO_STEP_INSET: float = 0.40
 const AUTO_STEP_INPUT: float = 0.35
 const CLIMB_REACH: float = 0.82
 const WALL_REACH: float = 0.95
@@ -21,7 +22,7 @@ const WALL_TANGENT_INPUT: float = 0.20
 const WALL_TANGENT_SPEED: float = 0.50
 const INPUT_DEADZONE: float = 0.10
 
-enum MoveState { FREE, WALL_RUN, WALL_CLIMB, MANTLE }
+enum MoveState { FREE, WALL_RUN, WALL_CLIMB, MANTLE, STEP_UP }
 const SPAWN := Vector3(0, 0.1, 8)
 var body: CharacterBody3D
 var head: Node3D
@@ -42,6 +43,9 @@ var mantle_active: bool:
 	get:
 		return state == MoveState.MANTLE
 var air_jump_ready: bool = true
+var air_jump_climb_ready: bool = false
+var step_end := Vector3.ZERO
+var step_forward := Vector3.ZERO
 var mantle_elapsed: float = 0.0
 var mantle_start := Vector3.ZERO
 var mantle_lift := Vector3.ZERO
@@ -185,6 +189,9 @@ func reset() -> void:
 	reattach_delay = 0.0
 	kick_lock = 0.0
 	air_jump_ready = true
+	air_jump_climb_ready = false
+	step_end = Vector3.ZERO
+	step_forward = Vector3.ZERO
 	mantle_elapsed = 0.0
 	stick = Vector2.ZERO
 	sprint = false
@@ -241,6 +248,7 @@ func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vect
 	last_wall_id = wall_id
 	last_wall_normal = wall_normal
 	state = MoveState.WALL_CLIMB if climb else MoveState.WALL_RUN
+	air_jump_climb_ready = false
 	wall_time = WALL_LIMIT
 	kick_lock = 0.0
 	coyote = 0.0
@@ -253,24 +261,23 @@ func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vect
 func clear_wall() -> void:
 	state = MoveState.FREE
 
-func try_auto_step(direction: Vector3) -> bool:
-	# Only grounded, intentional movement calls this. First reject
-	# unobstructed travel with one low ray, then measure a real step top.
+func try_auto_step(direction: Vector3, dt: float) -> bool:
+	# Grounded movement only. The first ray rejects unobstructed travel.
 	if direction.length_squared() < AUTO_STEP_INPUT*AUTO_STEP_INPUT:
 		return false
 	var forward := direction.normalized()
 	var feet := body.global_position
-	var speed: float = maxf(Vector2(body.velocity.x,body.velocity.z).length(),direction.length()*(DASH if sprint else WALK))
-	var reach: float = clampf(0.42+speed*0.19,0.65,2.45)
-	var low_origin := feet+Vector3.UP*AUTO_STEP_MIN
-	var face := cast_ray(low_origin,low_origin+forward*reach)
+	var speed: float = direction.length()*(DASH if sprint else WALK)
+	var reach: float = maxf(CLIMB_REACH,0.40+speed*dt)
+	var origin := feet+Vector3.UP*0.06
+	var face := cast_ray(origin,origin+forward*reach)
 	if face.is_empty():
 		return false
 	var normal: Vector3 = face["normal"]
 	if absf(normal.y) > 0.2 or normal.dot(forward) > -0.45:
 		return false
 	var face_point: Vector3 = face["position"]
-	var sample := Vector3(face_point.x,feet.y,face_point.z)+forward*0.40
+	var sample := Vector3(face_point.x,feet.y,face_point.z)+forward*AUTO_STEP_INSET
 	var top := cast_ray(sample+Vector3.UP*(AUTO_STEP_MAX+0.12),sample+Vector3.UP*0.06)
 	if top.is_empty() or int(top["collider_id"]) != int(face["collider_id"]):
 		return false
@@ -279,29 +286,72 @@ func try_auto_step(direction: Vector3) -> bool:
 	var height: float = top_point.y-feet.y
 	if top_normal.y < 0.85 or height < AUTO_STEP_MIN or height > AUTO_STEP_MAX:
 		return false
-	# Check capsule headroom and a clear passage above the step.
-	var lift := Vector3.UP*(height+0.10)
+	# Validate both the vertical clearance and the full horizontal path.
+	var lift := Vector3.UP*(height+AUTO_STEP_CLEARANCE)
 	var raised := body.global_transform
 	raised.origin += lift
-	if body.test_move(body.global_transform,lift):
-		return false
 	var across := Vector3(sample.x-feet.x,0.0,sample.z-feet.z)
-	if body.test_move(raised,across):
+	if body.test_move(body.global_transform,lift) or body.test_move(raised,across):
 		return false
-	# Scale the hop to the step rather than using the full manual jump.
-	body.velocity.y = sqrt(2.0*GRAVITY*(height+AUTO_STEP_MARGIN))
+	# Raise the collision capsule without launching it. The inverse
+	# camera offset smooths the visual rise while horizontal travel
+	# continues at the requested walking/running speed.
+	body.move_and_collide(lift)
+	var rise: float = body.global_position.y-feet.y
+	camera.position.y -= rise
+	if rise < height+AUTO_STEP_CLEARANCE-0.015:
+		return false
+	step_forward = forward
+	step_end = raised.origin+across
+	state = MoveState.STEP_UP
+	body.velocity = direction*(DASH if sprint else WALK)
 	coyote = 0.0
-	jump_buffer = 0.0
-	# Prevent the low face from immediately becoming a wall-run/climb.
-	reattach_delay = maxf(reattach_delay,0.30)
+	air_jump_climb_ready = false
 	return true
 
+func finish_step(direction: Vector3, wants_sprint: bool) -> void:
+	state = MoveState.FREE
+	# Settle onto the top without adding an extra horizontal move.
+	body.velocity = Vector3(0,-0.5,0)
+	body.move_and_slide()
+	body.apply_floor_snap()
+	body.velocity = direction*(DASH if wants_sprint else WALK)
+	if body.is_on_floor():
+		air_jump_ready = true
+		coyote = 0.10
+	else:
+		# If input was released over an edge, resume normal gravity.
+		reattach_delay = maxf(reattach_delay,0.12)
+
+func advance_step(dt: float, direction: Vector3, wants_sprint: bool) -> void:
+	sprint = wants_sprint
+	var along: float = direction.dot(step_forward)
+	# Cancel assistance when the player stops or changes direction sharply.
+	if along <= INPUT_DEADZONE or direction.normalized().dot(step_forward) < 0.70:
+		finish_step(direction,wants_sprint)
+		update_camera(dt)
+		return
+	var speed: float = along*(DASH if wants_sprint else WALK)
+	var remaining: float = maxf(0.0,(step_end-body.global_position).dot(step_forward))
+	var travel: float = minf(remaining,speed*dt)
+	body.velocity = step_forward*speed
+	var collided: bool = false
+	if travel > 0.0001:
+		collided = body.move_and_collide(step_forward*travel) != null
+	if collided or remaining-travel <= 0.001:
+		finish_step(direction,wants_sprint)
+	update_camera(dt)
+
 func try_front_climb(axis: Vector2, direction: Vector3) -> void:
-	if reattach_delay > 0.0 or not sprint or axis.y >= -0.65:
+	if not sprint or axis.y >= -0.65:
+		return
+	# One deliberate second jump allows an immediate frontal climb.
+	# The side-wall cooldown remains in effect.
+	if reattach_delay > 0.0 and not air_jump_climb_ready:
 		return
 	var forward := -body.global_transform.basis.z.normalized()
 	var front := wall_hit(forward,CLIMB_REACH)
-	if front.is_empty() or is_blocked_face(front):
+	if front.is_empty() or (is_blocked_face(front) and not air_jump_climb_ready):
 		return
 	var normal: Vector3 = front["normal"]
 	if facing_wall(axis,direction,normal):
@@ -309,7 +359,9 @@ func try_front_climb(axis: Vector2, direction: Vector3) -> void:
 
 func try_contact_wall(axis: Vector2, direction: Vector3, incoming: Vector3) -> void:
 	# Reuse actual slide collisions, regardless of stick direction or sprint.
-	if reattach_delay > 0.0 or wall_run or body.is_on_floor():
+	if wall_run or body.is_on_floor():
+		return
+	if reattach_delay > 0.0 and not air_jump_climb_ready:
 		return
 	var best: Dictionary = {}
 	var best_score: float = -INF
@@ -321,9 +373,10 @@ func try_contact_wall(axis: Vector2, direction: Vector3, incoming: Vector3) -> v
 				continue
 			normal = Vector3(normal.x,0.0,normal.z).normalized()
 			var hit := {"normal":normal,"collider_id":collision.get_collider_id(j),"position":collision.get_position(j)}
-			if is_blocked_face(hit):
-				continue
 			var climb: bool = sprint and facing_wall(axis,direction,normal)
+			var direct_air_climb: bool = climb and air_jump_climb_ready
+			if not direct_air_climb and (reattach_delay > 0.0 or is_blocked_face(hit)):
+				continue
 			var score: float = -incoming.dot(normal)+(100.0 if climb else 0.0)
 			if score > best_score:
 				best_score = score
@@ -441,6 +494,7 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 		body.apply_floor_snap()
 		body.velocity = Vector3.ZERO
 		air_jump_ready = body.is_on_floor()
+		air_jump_climb_ready = false
 		jump_buffer = 0.0
 		kick_lock = 0.0
 		camera.rotation.x = 0.0
@@ -473,6 +527,7 @@ func perform_double_jump(direction: Vector3) -> void:
 		target = direction*(DASH if sprint else WALK)
 	body.velocity = Vector3(target.x,DOUBLE_JUMP,target.z)
 	air_jump_ready = false
+	air_jump_climb_ready = true
 	jump_buffer = 0.0
 	coyote = 0.0
 	kick_lock = 0.0
@@ -504,6 +559,9 @@ func _physics_process(dt: float) -> void:
 		return
 	sprint = wants_sprint
 	var direction := body.global_transform.basis*Vector3(axis.x,0,axis.y)
+	if state == MoveState.STEP_UP:
+		advance_step(dt,direction,wants_sprint)
+		return
 	var grounded := body.is_on_floor()
 	kick_lock = maxf(0.0,kick_lock-dt)
 	reattach_delay = maxf(0.0,reattach_delay-dt)
@@ -511,6 +569,7 @@ func _physics_process(dt: float) -> void:
 		body.velocity.y = 0.0
 		coyote = 0.10
 		air_jump_ready = true
+		air_jump_climb_ready = false
 		clear_wall()
 		wall_id = 0
 		last_wall_id = 0
@@ -521,23 +580,24 @@ func _physics_process(dt: float) -> void:
 		coyote = maxf(0.0,coyote-dt)
 	# Give an intentional ground jump priority over automatic wall attachment.
 	var ground_jump: bool = jump_buffer > 0.0 and coyote > 0.0 and not wall_run
-	var auto_step: bool = false
 	if ground_jump:
 		body.velocity.y = JUMP
 		coyote = 0.0
 		jump_buffer = 0.0
 	elif grounded and not wall_run:
-		auto_step = try_auto_step(direction)
-		if not auto_step:
-			try_front_climb(axis,direction)
-	elif not wall_run:
+		if try_auto_step(direction,dt):
+			advance_step(dt,direction,wants_sprint)
+			return
+		try_front_climb(axis,direction)
+	elif not wall_run and not (jump_buffer > 0.0 and air_jump_ready):
+		# Process a requested second jump before automatic wall attachment.
 		try_front_climb(axis,direction)
 	if wall_run:
 		update_wall(axis,direction,dt)
 		if mantle_active:
 			advance_mantle(dt,axis,wants_sprint)
 			return
-	var launched: bool = ground_jump or auto_step
+	var launched: bool = ground_jump
 	var redirected: bool = false
 	if jump_buffer > 0.0:
 		if wall_run:
@@ -561,6 +621,9 @@ func _physics_process(dt: float) -> void:
 	if body.is_on_floor():
 		clear_wall()
 		air_jump_ready = true
-	elif not wall_run and not redirected:
+		air_jump_climb_ready = false
+	elif not wall_run:
+		# Actual frontal collision on the second-jump frame may climb;
+		# other faces still obey the reattachment delay.
 		try_contact_wall(axis,direction,incoming)
 	update_camera(dt)
