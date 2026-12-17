@@ -14,6 +14,9 @@ const MANTLE_DURATION: float = 0.48
 const MANTLE_VIEW_DEPTHS = [1.3, 2.3]
 const MANTLE_VIEW_OFFSETS = [0.0, -0.42, 0.42]
 const MANTLE_MIN_VISIBLE: int = 4
+const MANTLE_VIEW_MIN_DOWN_DEG: float = 5.0
+const MANTLE_VIEW_MAX_DOWN_DEG: float = 65.0
+const MANTLE_VIEW_MAX_HEADING_DEG: float = 35.0
 const MANTLE_EXIT_SPEED: float = 3.0
 const CLIMB_REACH: float = 0.82
 const WALL_REACH: float = 0.95
@@ -373,12 +376,25 @@ func support_is_visible(support: Dictionary, view_rect: Rect2, eye: Vector3) -> 
 	var hit_normal: Vector3 = hit["normal"]
 	return hit_pos.distance_to(point) <= 0.10 and hit_normal.y >= 0.85
 
+func mantle_view_angle_ok(move_forward: Vector3) -> bool:
+	# Evaluate the player's actual camera orientation, not the temporary
+	# animation pitch or the horizontal direction of the body alone.
+	var gaze := -camera.global_transform.basis.z.normalized()
+	var down_deg: float = rad_to_deg(asin(clampf(-gaze.y,-1.0,1.0)))
+	if down_deg < MANTLE_VIEW_MIN_DOWN_DEG or down_deg > MANTLE_VIEW_MAX_DOWN_DEG:
+		return false
+	var flat_gaze := Vector3(gaze.x,0.0,gaze.z).normalized()
+	return flat_gaze.dot(move_forward) >= cos(deg_to_rad(MANTLE_VIEW_MAX_HEADING_DEG))
+
 func mantle_can_flow(direction: Vector3) -> bool:
 	if direction.length_squared() < 0.04:
 		return false
 	var forward := direction.normalized()
 	# Never accelerate back toward the edge just climbed.
 	if forward.dot(-wall_normal) < 0.55:
+		return false
+	# Reject incompatible viewing angles before spending any physics rays.
+	if not mantle_view_angle_ok(forward):
 		return false
 	var side := forward.cross(Vector3.UP).normalized()
 	var viewport_rect := get_viewport().get_visible_rect()
@@ -432,16 +448,18 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 		state = MoveState.FREE
 		body.velocity = Vector3(0,-0.5,0)
 		body.move_and_slide()
+		body.apply_floor_snap()
 		body.velocity = Vector3.ZERO
-		air_jump_ready = true
+		air_jump_ready = body.is_on_floor()
 		jump_buffer = 0.0
 		kick_lock = 0.0
 		camera.rotation.x = 0.0
+		camera.rotation.z = 0.0
 		camera.position.y = 0.0
 		# Evaluate the actual final view, not the pre-climb camera angle.
 		var direction := body.global_transform.basis*Vector3(axis.x,0,axis.y)
 		var moving: bool = axis.length() > 0.10
-		var flow: bool = moving and mantle_can_flow(direction)
+		var flow: bool = moving and body.is_on_floor() and mantle_can_flow(direction)
 		mantle_lock = moving and not flow
 		sprint = wants_sprint and flow
 		if flow:
