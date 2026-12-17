@@ -122,6 +122,7 @@ func build(target) -> void:
 	south_housing()
 	north_towers()
 	central_utilities()
+	dense_infill()
 	# Ground markings at the edge indicate the district limit.
 	for side in [-1,1]:
 		road_line(float(side)*64.5,0,0.18,128,WARM)
@@ -220,3 +221,93 @@ func central_utilities() -> void:
 		box(Vector3(0,6.85,float(z)),Vector3(5.35,0.065,0.065),BLACK)
 	hvac(Vector3(-4.6,8.0,-8.0),0.9)
 	hvac(Vector3(4.15,8.0,0.0),0.9)
+
+# Compact mixed-height blocks occupy previously empty parcels. The original
+# ground routes and overhead bridges are kept clear by the precomputed layout.
+func dense_infill() -> void:
+	compact_block(-59.6,-59.55,8,8,12,0)
+	compact_block(-46,-58.45,11,9,30,1)
+	compact_block(-32.4,-59,11,9,24,2)
+	compact_block(-20.6,-59.55,8,8,36,3)
+	compact_block(6.6,-59,6,6,18,1)
+	compact_block(18.4,-59.55,8,8,21,2)
+	compact_block(32,-58.45,6,6,9,3)
+	compact_block(45.6,-59,11,9,12,0)
+	compact_block(57.4,-59.55,8,8,30,1)
+	compact_block(-59.6,-45,8,12,9,1)
+	compact_block(45.6,-44.45,10,11,9,1)
+	compact_block(57.4,-45,9,10,12,2)
+	compact_block(-59.6,-31.45,8,8,21,2)
+	compact_block(-46,-32,8,8,9,3)
+	compact_block(45.6,-32.55,8,8,21,2)
+	compact_block(57.4,-31.45,11,9,9,3)
+	compact_block(-59.6,-19.55,8,8,18,3)
+	compact_block(32,-18.45,10,11,15,2)
+	compact_block(45.6,-19,10,11,18,3)
+	compact_block(57.4,-19.55,9,10,21,0)
+	compact_block(-59.6,-6,8,12,15,0)
+	compact_block(-20.6,-6,10,11,9,3)
+	compact_block(18.4,-6,9,10,24,2)
+	compact_block(-59.6,7.55,8,8,36,1)
+	compact_block(-20.6,7.55,8,8,21,0)
+	compact_block(18.4,7.55,8,8,30,3)
+	compact_block(-59.6,34,8,12,30,3)
+	compact_block(-46,33.45,10,11,24,0)
+	compact_block(32,33.45,10,11,12,2)
+	compact_block(45.6,34.55,10,11,30,3)
+	compact_block(57.4,34,9,10,24,0)
+	compact_block(-59.6,47.55,8,8,12,0)
+	compact_block(-46,47,10,11,30,1)
+	compact_block(-32.4,46.45,10,11,24,2)
+	compact_block(32,47,10,11,9,3)
+	compact_block(45.6,46.45,8,8,12,0)
+	compact_block(57.4,47.55,11,9,30,1)
+	compact_block(-59.6,58.45,8,8,9,1)
+	compact_block(-46,59.55,8,8,12,2)
+	compact_block(-32.4,59,11,9,30,3)
+	compact_block(-20.6,58.45,8,8,24,0)
+	compact_block(-7,59.55,8,8,36,1)
+	compact_block(6.6,59,7,7,15,2)
+	compact_block(18.4,58.45,10,11,18,3)
+	compact_block(32,59.55,8,8,21,0)
+	compact_block(45.6,59,11,9,9,1)
+	compact_block(57.4,58.45,8,8,12,2)
+
+func compact_block(x: float, z: float, width: float, depth: float, height: float, style: int) -> void:
+	var shells: Array[Color] = [CONCRETE,DARK,OLIVE,PANEL]
+	box(Vector3(x,height*0.5,z),Vector3(width,height,depth),shells[style],true)
+	var front: float = z+depth*0.5
+	var rear: float = z-depth*0.5
+	var levels: int = int(height/3.0)
+	var columns: int = maxi(2,int(width/2.4))
+	# Large dark facade recesses break up the building mass.
+	var service_side: float = -1.0 if style%2==0 else 1.0
+	box(Vector3(x+service_side*(width*0.5-0.53),height*0.5,front+0.028),Vector3(0.85,height-0.1,0.056),BLACK)
+	for level in range(levels):
+		var y: float = 1.6+float(level)*3.0
+		box(Vector3(x,y+1.02,front+0.035),Vector3(width-0.1,0.11,0.07),STEEL)
+		for col in range(columns):
+			var wx: float = x+(float(col)+0.5)*width/float(columns)-width*0.5
+			var lit: Color = BLACK
+			if (level+style)%4!=2:
+				lit = WARM if (level*3+col+style)%9<2 else (COOL if (level+col*2+style)%7==0 else BLACK)
+			box(Vector3(wx,y,front+0.05),Vector3(width/float(columns)-0.58,1.28,0.05),lit)
+			box(Vector3(wx,y,rear-0.035),Vector3(width/float(columns)-0.58,1.18,0.07),COOL if (level+col+style)%6==0 else BLACK)
+		for side in [-1,1]:
+			var sx: float = x+float(side)*(width*0.5+0.035)
+			# Sparse strips preserve facade variation without excessive detail.
+			box(Vector3(sx,y,z-depth*0.23),Vector3(0.07,1.18,depth*0.29),WARM if (level+style+int(side))%7==0 else BLACK)
+			box(Vector3(sx,y,z+depth*0.23),Vector3(0.07,1.18,depth*0.29),COOL if (level+style)%5==0 else BLACK)
+	# A roof plant or setback volume adds height variation and jump targets.
+	var roof_x: float = x+service_side*width*0.21
+	box(Vector3(x,height+0.04,z),Vector3(width-0.10,0.08,depth-0.10),PANEL)
+	box(Vector3(roof_x,height+0.55,z-depth*0.17),Vector3(width*0.29,1.1,depth*0.31),STEEL,true)
+	box(Vector3(roof_x,height+0.55,z-depth*0.17+depth*0.155+0.02),Vector3(width*0.22,0.65,0.04),BLACK)
+	box(Vector3(x-service_side*width*0.35,height+0.9,z+depth*0.27),Vector3(0.12,1.8,0.12),STEEL)
+	box(Vector3(x-service_side*width*0.35,height+1.82,z+depth*0.27),Vector3(0.3,0.08,0.3),RED)
+	# Utility pipes stay near the outer edge rather than blocking the street.
+	var px: float = x+service_side*(width*0.5-0.38)
+	box(Vector3(px,height*0.5,front+0.12),Vector3(0.13,height-0.2,0.13),RUST)
+	if style%2==0:
+		box(Vector3(x,1.22,front+0.05),Vector3(1.6,2.44,0.10),BLACK)
+		box(Vector3(x,2.65,front+0.28),Vector3(2.5,0.16,0.60),PANEL)
