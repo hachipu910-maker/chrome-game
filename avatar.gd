@@ -93,16 +93,17 @@ func _process(dt: float) -> void:
 	var climbing: bool = game.get("wall_climb")
 	var on_wall: bool = game.get("wall_run")
 	var mantling: bool = game.get("mantle_active")
+	var sliding: bool = game.get("slide_active")
 	var on_step: bool = game.get("step_active")
 	var airborne: bool = not on_wall and not player.is_on_floor() and not on_step
 	var horizontal: float = Vector2(displacement.x,displacement.z).length()
-	var running: bool = not airborne and not mantling
+	var running: bool = not airborne and not mantling and not sliding
 	# Grounded idle hides the entire viewmodel, even while looking around.
 	# Use physics velocity rather than a render-frame displacement, so
 	# the hands do not flicker on frames between physics ticks.
 	var real_velocity := player.get_real_velocity()
 	var ground_speed: float = Vector2(real_velocity.x,real_velocity.z).length()
-	var idle: bool = player.is_on_floor() and not on_wall and not mantling and not on_step and ground_speed < 0.12
+	var idle: bool = player.is_on_floor() and not on_wall and not mantling and not on_step and not sliding and ground_speed < 0.12
 	visible = not idle
 	if idle:
 		moving_blend = 0.0
@@ -128,6 +129,7 @@ func _process(dt: float) -> void:
 		mantle_t = float(game.get("mantle_progress"))
 	for i in range(2):
 		var side: float = -1.0 if i == 0 else 1.0
+		hands[i].visible = not sliding or i == 1
 		var goal := Vector3(side*0.27,-0.44,-0.58)
 		var pitch: float = -0.10
 		var yaw: float = 0.0
@@ -144,6 +146,12 @@ func _process(dt: float) -> void:
 				goal = Vector3(side*lerpf(0.27,0.32,t),lerpf(0.17,-0.52,t),lerpf(-0.69,-0.49,t))
 				pitch = lerpf(0.45,-0.60,t)
 			roll = side*0.04
+		elif sliding:
+			# Right arm reaches forward, left arm stays out of view.
+			goal = Vector3(side*0.23,-0.23,-0.72)
+			pitch = 0.12
+			yaw = side*0.14
+			roll = side*0.13
 		elif airborne:
 			# Free jumping and falling keep both hands extended.
 			goal = Vector3(side*0.27,-0.12,-0.77)

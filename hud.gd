@@ -4,6 +4,8 @@ var game: Node3D
 var move_id: int = -1
 var look_id: int = -1
 var jump_id: int = -1
+var slide_id: int = -1
+var last_slide_queued: bool = false
 var origin := Vector2.ZERO
 var last_touch: int = -10000
 const MOUSE: int = -2
@@ -30,6 +32,9 @@ func pad() -> Vector2:
 func jump_pos() -> Vector2:
 	return area()-Vector2(125,110)*ui_scale()
 
+func slide_pos() -> Vector2:
+	return area()-Vector2(250,110)*ui_scale()
+
 func reset_pos() -> Vector2:
 	return Vector2(area().x-95*ui_scale(),48*ui_scale())
 
@@ -43,6 +48,9 @@ func down(id: int,p: Vector2) -> void:
 	elif p.distance_to(jump_pos()) < 65.0*ui_scale() and jump_id == -1:
 		jump_id = id
 		game.call("jump")
+	elif p.distance_to(slide_pos()) < 50.0*ui_scale() and slide_id == -1:
+		slide_id = id
+		game.call("slide")
 	elif p.x < area().x*0.48 and p.y>area().y*0.35 and move_id == -1:
 		move_id = id
 		origin = pad() if p.distance_to(pad())<95.0*ui_scale() else p
@@ -58,6 +66,8 @@ func up(id: int) -> void:
 		look_id = -1
 	if id == jump_id:
 		jump_id = -1
+	if id == slide_id:
+		slide_id = -1
 
 func drag(id: int,p: Vector2,relative: Vector2) -> void:
 	if id == move_id:
@@ -70,14 +80,16 @@ func _notification(what: int) -> void:
 		move_id = -1
 		look_id = -1
 		jump_id = -1
+		slide_id = -1
 		if is_instance_valid(game):
 			game.set("stick",Vector2.ZERO)
+			game.call("cancel_slide_input")
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(game):
 		return
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
-		if move_id == MOUSE or look_id == MOUSE or jump_id == MOUSE:
+		if move_id == MOUSE or look_id == MOUSE or jump_id == MOUSE or slide_id == MOUSE:
 			up(MOUSE)
 		last_touch = Time.get_ticks_msec()
 		if event is InputEventScreenTouch:
@@ -97,6 +109,8 @@ func _input(event: InputEvent) -> void:
 			drag(MOUSE,event.position,event.relative)
 
 func motion_label() -> String:
+	if game.get("slide_active"):
+		return "SLIDE"
 	if game.get("mantle_active"):
 		return "MANTLE"
 	if game.get("wall_climb"):
@@ -120,7 +134,8 @@ func _process(_dt: float) -> void:
 	var speed_now := roundi(Vector2(player.velocity.x,player.velocity.z).length()*10.0)
 	var air_now: bool = game.get("air_jump_ready")
 	var sprint_now: bool = game.get("sprint")
-	if size_now != last_size or pad_now != last_pad or axis_now != last_axis or mode_now != last_mode or speed_now != last_speed or air_now != last_air_jump or sprint_now != last_sprint:
+	var slide_queued_now: bool = game.get("slide_queued")
+	if size_now != last_size or pad_now != last_pad or axis_now != last_axis or mode_now != last_mode or speed_now != last_speed or air_now != last_air_jump or sprint_now != last_sprint or slide_queued_now != last_slide_queued:
 		last_size = size_now
 		last_pad = pad_now
 		last_axis = axis_now
@@ -128,6 +143,7 @@ func _process(_dt: float) -> void:
 		last_speed = speed_now
 		last_air_jump = air_now
 		last_sprint = sprint_now
+		last_slide_queued = slide_queued_now
 		queue_redraw()
 
 func label_at(p: Vector2,value: String,points: int,color: Color = Color.WHITE) -> void:
@@ -150,12 +166,18 @@ func _draw() -> void:
 	draw_circle(jump_pos(),49*s,Color(0.04,0.08,0.13,0.65))
 	draw_arc(jump_pos(),49*s,0,TAU,48,ink,2*s,true)
 	label_at(jump_pos()+Vector2(-23,5)*s,"JUMP",15)
+	var slide_on: bool = game.get("slide_active")
+	var slide_waiting: bool = game.get("slide_queued")
+	var slide_ink: Color = tint if slide_on or slide_waiting else ink
+	draw_circle(slide_pos(),42*s,Color(0.04,0.08,0.13,0.65))
+	draw_arc(slide_pos(),42*s,0,TAU,48,slide_ink,2*s,true)
+	label_at(slide_pos()+Vector2(-22,5)*s,"SLIDE",14,slide_ink)
 	draw_circle(reset_pos(),28*s,Color(0.04,0.08,0.13,0.65))
 	label_at(reset_pos()+Vector2(-22,4)*s,"RESET",12)
 	var center := area()*0.5
 	draw_line(center-Vector2(6,0)*s,center+Vector2(6,0)*s,ink,1.5*s)
 	draw_line(center-Vector2(0,6)*s,center+Vector2(0,6)*s,ink,1.5*s)
-	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.20",20,tint)
+	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.21",20,tint)
 	var mode := motion_label()
 	var air_ready: bool = game.get("air_jump_ready")
 	label_at(Vector2(35,75)*s,"AIR JUMP READY" if air_ready else "AIR JUMP USED",13,tint if air_ready else ink)
