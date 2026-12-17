@@ -135,7 +135,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.fov = 82.0
 	camera.near = 0.06
-	camera.far = 100.0
+	camera.far = 175.0
 	head.add_child(camera)
 	camera.current = true
 	var avatar := Node3D.new()
@@ -164,9 +164,13 @@ func city_material(color: Color) -> StandardMaterial3D:
 func block(at: Vector3, dimensions: Vector3, color: Color, solid: bool = true) -> void:
 	if not solid:
 		# Store static decorative geometry as transforms, not individual nodes.
-		if not decoration_batches.has(color):
-			decoration_batches[color] = []
-		var transforms: Array = decoration_batches[color]
+		var cell := Vector2i(floori(at.x/32.0),floori(at.z/32.0))
+		if not decoration_batches.has(cell):
+			decoration_batches[cell] = {}
+		var palette: Dictionary = decoration_batches[cell]
+		if not palette.has(color):
+			palette[color] = []
+		var transforms: Array = palette[color]
 		transforms.append(Transform3D(Basis.IDENTITY.scaled(dimensions),at))
 		return
 	var mesh := BoxMesh.new()
@@ -186,22 +190,24 @@ func block(at: Vector3, dimensions: Vector3, color: Color, solid: bool = true) -
 	obstacle.add_child(collision)
 
 func flush_city_decorations() -> void:
-	# One draw batch per palette color instead of hundreds of mesh nodes.
+	# Group by 32 m cells and palette so distant batches can be culled.
 	var unit := BoxMesh.new()
 	unit.size = Vector3.ONE
-	for color in decoration_batches:
-		var transforms: Array = decoration_batches[color]
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = unit
-		batch.instance_count = transforms.size()
-		for i in range(transforms.size()):
-			batch.set_instance_transform(i,transforms[i])
-		var display := MultiMeshInstance3D.new()
-		display.multimesh = batch
-		display.material_override = city_material(color)
-		display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(display)
+	for cell in decoration_batches:
+		var palette: Dictionary = decoration_batches[cell]
+		for color in palette:
+			var transforms: Array = palette[color]
+			var batch := MultiMesh.new()
+			batch.transform_format = MultiMesh.TRANSFORM_3D
+			batch.mesh = unit
+			batch.instance_count = transforms.size()
+			for i in range(transforms.size()):
+				batch.set_instance_transform(i,transforms[i])
+			var display := MultiMeshInstance3D.new()
+			display.multimesh = batch
+			display.material_override = city_material(color)
+			display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(display)
 	decoration_batches.clear()
 
 func city_sign(at: Vector3, facing: float, words: String, color: Color, pixels: float = 0.015) -> void:
@@ -226,7 +232,7 @@ func build_world() -> void:
 	var platform_color := Color("#39485e")
 	var cyan := Color("#31dacd")
 	var pink := Color("#ed498b")
-	block(Vector3(0,-0.5,0), Vector3(60,1,60),floor_color)
+	block(Vector3(0,-0.5,0), Vector3(132,1,132),floor_color)
 	# Two long, clearly marked walls for running along either side.
 	for side in [-1,1]:
 		var thickness: float = 3.5 if side == -1 else 2.8
@@ -267,6 +273,8 @@ func build_world() -> void:
 	for i in range(12):
 		block(Vector3(0,0.012,12.0-float(i)*2.6),Vector3(0.12,0.024,1.3),Color("#64798d"),false)
 	dress_city()
+	var expansion = preload("res://city_expansion.gd").new()
+	expansion.build(self)
 	flush_city_decorations()
 
 func dress_city() -> void:
@@ -356,17 +364,17 @@ func dress_city() -> void:
 	var distant := Color("#111b30")
 	var distant_alt := Color("#1a263c")
 	for i in range(12):
-		var x: float = -46.0+float(i)*8.4
+		var x: float = -79.0+float(i)*14.0
 		var height: float = 30.0+float((i*7)%6)*6.0
-		var z: float = -39.0-float(i%3)*4.0
+		var z: float = -78.0-float(i%3)*4.0
 		block(Vector3(x,height*0.5,z),Vector3(6.7,height,5.0),distant if i%2==0 else distant_alt,false)
 		block(Vector3(x,height+0.06,z),Vector3(4.4,0.12,0.12),pink if i%3==0 else blue,false)
 		for level in range(3):
 			block(Vector3(x,height-2.0-float(level)*2.1,z+2.51),Vector3(4.5,0.11,0.025),blue,false)
 	for side in [-1,1]:
 		for i in range(6):
-			var x: float = float(side)*(35.0+float(i%2)*6.0)
-			var z: float = -24.0+float(i)*10.0
+			var x: float = float(side)*(77.0+float(i%2)*7.0)
+			var z: float = -59.0+float(i)*22.0
 			var height: float = 26.0+float((i*3+int(side==1))%5)*5.0+float(i%3)*4.0
 			block(Vector3(x,height*0.5,z),Vector3(5.0,height,8.0),distant_alt,false)
 			block(Vector3(x-float(side)*2.51,height-0.5,z),Vector3(0.04,0.15,5.0),blue,false)

@@ -4,7 +4,7 @@ config_version=5
 [application]
 config/name="NEON PARKOUR LAB"
 run/main_scene="res://main.tscn"
-config/version="0.5"
+config/version="1.0.0"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [display]
