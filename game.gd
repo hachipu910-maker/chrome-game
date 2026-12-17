@@ -138,6 +138,8 @@ func _ready() -> void:
 	camera.current = true
 	var avatar := Node3D.new()
 	avatar.name = "FirstPersonAvatar"
+	avatar.scale = Vector3.ONE*0.82
+	avatar.position = Vector3(0,-0.025,-0.14)
 	avatar.set_script(preload("res://avatar.gd"))
 	avatar.set("game",self)
 	camera.add_child(avatar)
@@ -213,6 +215,9 @@ func city_sign(at: Vector3, facing: float, words: String, color: Color, pixels: 
 	sign.rotation.y = facing
 	add_child(sign)
 
+func amber_city_marker(index: int) -> Color:
+	return Color("#eab66c") if index%3==0 else Color("#4d7698")
+
 func build_world() -> void:
 	var floor_color := Color("#151d2a")
 	var wall_color := Color("#273348")
@@ -222,19 +227,23 @@ func build_world() -> void:
 	block(Vector3(0,-0.5,0), Vector3(60,1,60),floor_color)
 	# Two long, clearly marked walls for running along either side.
 	for side in [-1,1]:
-		var x: float = float(side) * 3.0
-		block(Vector3(x,4.0,-5),Vector3(0.55,8.0,25),wall_color)
-		block(Vector3(x,8.03,-5),Vector3(0.6,0.06,25),cyan if side == -1 else pink,false)
+		var thickness: float = 3.5 if side == -1 else 2.8
+		var x: float = float(side)*(2.725+thickness*0.5)
+		block(Vector3(x,4.0,-5),Vector3(thickness,8.0,25),wall_color)
+		block(Vector3(x,8.035,-5),Vector3(thickness,0.07,25),Color("#303b48"),false)
+		block(Vector3(float(side)*2.78,8.079,-5),Vector3(0.08,0.018,25),cyan if side == -1 else pink,false)
 		for z in [4,-2,-8,-14]:
-			block(Vector3(x-float(side)*0.282,1.45,float(z)),Vector3(0.015,0.12,2.0),cyan if side == -1 else pink,false)
+			block(Vector3(float(side)*2.718,1.45,float(z)),Vector3(0.014,0.12,2.0),cyan if side == -1 else pink,false)
 	# Front-facing climb wall with a reachable roof.
-	block(Vector3(0,2.7,-19.0),Vector3(5.0,5.4,3.0),platform_color)
-	block(Vector3(0,5.43,-19.0),Vector3(5.0,0.06,3.0),cyan,false)
+	block(Vector3(0,2.7,-20.0),Vector3(5.0,5.4,5.0),platform_color)
+	block(Vector3(0,5.43,-20.0),Vector3(5.0,0.06,5.0),Color("#34404e"),false)
+	block(Vector3(0,5.47,-17.57),Vector3(4.9,0.02,0.10),cyan,false)
 	for h in [1.0,2.0,3.0,4.0,5.0]:
 		block(Vector3(0,float(h),-17.49),Vector3(4.8,0.06,0.015),cyan,false)
 	# A taller practice tower proves climbing is not capped by height.
-	block(Vector3(-10,9.0,-10),Vector3(5.0,18.0,5.0),platform_color)
-	block(Vector3(-10,18.03,-10),Vector3(5.0,0.06,5.0),pink,false)
+	block(Vector3(-10,9.0,-11.5),Vector3(6.5,18.0,8.0),platform_color)
+	block(Vector3(-10,18.03,-11.5),Vector3(6.5,0.06,8.0),Color("#34404e"),false)
+	block(Vector3(-10,18.075,-7.57),Vector3(6.4,0.03,0.10),pink,false)
 	for h in range(2,18,2):
 		block(Vector3(-10,float(h),-7.49),Vector3(4.8,0.06,0.015),cyan,false)
 	# A separate staircase and rooftop course.
@@ -245,12 +254,14 @@ func build_world() -> void:
 		block(Vector3(9,h+0.025,z+1.7),Vector3(4,0.05,0.15),cyan,false)
 	block(Vector3(9,2.15,-16),Vector3(5,4.3,4.5),platform_color)
 	block(Vector3(9,4.33,-16),Vector3(5,0.06,4.5),Color("#596f85"),false)
-	# Sparse low-poly skyline, deliberately without lights or textures.
+	# Larger solid urban blocks, with distinct heights rather than a repeating stair pattern.
+	var skyline_heights: Array[float] = [22.0,34.0,18.0,28.0,39.0,24.0]
 	for i in range(6):
 		var x: float = -24.0+float(i)*9.0
-		var h: float = 6.0+float(i%3)*4.0
-		block(Vector3(x,h*0.5,-25),Vector3(6,h,4),Color("#26374d"))
-		block(Vector3(x,h+0.03,-25),Vector3(6,0.06,4),pink if i%2==0 else cyan,false)
+		var h: float = skyline_heights[i]
+		block(Vector3(x,h*0.5,-26.0),Vector3(7.0,h,6.0),Color("#26374d"))
+		block(Vector3(x,h+0.04,-26.0),Vector3(7.0,0.08,6.0),Color("#34404e"),false)
+		block(Vector3(x,h+0.09,-23.08),Vector3(2.8,0.02,0.10),amber_city_marker(i),false)
 	for i in range(12):
 		block(Vector3(0,0.012,12.0-float(i)*2.6),Vector3(0.12,0.024,1.3),Color("#64798d"),false)
 	dress_city()
@@ -280,14 +291,14 @@ func dress_city() -> void:
 		for j in range(5):
 			var z: float = 4.5-float(j)*5.0
 			block(Vector3(face+inward*0.012,3.8,z),Vector3(0.024,7.4,0.10),steel,false)
-			for level in range(1,4):
-				var y: float = float(level)*1.9
+			for level in range(1,3):
+				var y: float = float(level)*2.8
 				block(Vector3(face+inward*0.010,y,z-2.1),Vector3(0.02,0.07,4.0),steel,false)
 				for k in range(3):
 					var wz: float = z-0.65-float(k)*1.28
-					block(Vector3(face+inward*0.013,y+0.56,wz),Vector3(0.025,0.74,0.95),ink,false)
+					block(Vector3(face+inward*0.013,y+0.56,wz),Vector3(0.025,1.12,0.95),ink,false)
 					var lit: Color = amber if (j+k+level)%7==0 else (blue if (j*2+k+level)%3==0 else dim_window)
-					block(Vector3(face+inward*0.025,y+0.56,wz),Vector3(0.022,0.54,0.77),lit,false)
+					block(Vector3(face+inward*0.025,y+0.56,wz),Vector3(0.022,0.91,0.77),lit,false)
 		# Long shop signs and vertical signal strips above the alley.
 		for j in range(2):
 			var z: float = 2.2-float(j)*11.0
@@ -301,42 +312,50 @@ func dress_city() -> void:
 			block(Vector3(sign_side*3.0,8.065,6.0-float(j)*2.45),Vector3(0.32,0.012,0.12),amber,false)
 	# Front climbing building and tall tower: horizontal floors and window
 	# bays provide optical flow and height references during vertical runs.
-	for spec in [Vector4(0.0,-17.5,5.4,5.0),Vector4(-10.0,-7.5,18.0,5.0)]:
+	for spec in [Vector4(0.0,-17.5,5.4,5.0),Vector4(-10.0,-7.5,18.0,6.5)]:
 		var x: float = spec.x
 		var z: float = spec.y
 		var height: float = spec.z
 		var width: float = spec.w
-		var levels: int = int(height/1.8)
+		var levels: int = int(height/2.7)
 		for level in range(levels):
-			var y: float = 0.8+float(level)*1.8
+			var y: float = 1.15+float(level)*2.7
 			for column in range(4):
-				var wx: float = x-width*0.5+0.72+float(column)*1.18
-				block(Vector3(wx,y,z+0.012),Vector3(0.97,0.96,0.024),ink,false)
+				var wx: float = x-width*0.5+width*(float(column)+0.5)/4.0
+				block(Vector3(wx,y,z+0.012),Vector3(width/4.0-0.22,1.35,0.024),ink,false)
 				var lit: Color = blue if (level+column)%3==0 else (amber if (level*2+column)%7==0 else dim_window)
-				block(Vector3(wx,y,z+0.025),Vector3(0.76,0.74,0.022),lit,false)
-			block(Vector3(x,y+0.64,z+0.036),Vector3(width-0.12,0.055,0.023),cyan if level%3==0 else steel,false)
+				block(Vector3(wx,y,z+0.025),Vector3(width/4.0-0.42,1.13,0.022),lit,false)
+			block(Vector3(x,y+0.83,z+0.036),Vector3(width-0.12,0.055,0.023),steel,false)
 		block(Vector3(x,height-0.34,z+0.045),Vector3(width-0.2,0.18,0.035),pink if height>10.0 else cyan,false)
 	city_sign(Vector3(0,4.62,-17.43),0.0,"SECTOR 07",cyan,0.013)
 	city_sign(Vector3(-10,17.18,-7.43),0.0,"KAIRO // TOWER",pink,0.013)
 	# Existing skyline blocks gain warm office windows, cold data floors
 	# and simple rooftop identifiers.
+	var skyline_heights: Array[float] = [22.0,34.0,18.0,28.0,39.0,24.0]
 	for i in range(6):
 		var x: float = -24.0+float(i)*9.0
-		var height: float = 6.0+float(i%3)*4.0
-		for level in range(int(height/1.4)):
-			var y: float = 0.75+float(level)*1.4
-			for k in range(5):
-				var wx: float = x-2.35+float(k)*1.16
-				var lit: Color = amber if (i+level+k)%6==0 else (blue if (level+k*2+i)%4==0 else dim_window)
-				block(Vector3(wx,y,-22.98),Vector3(0.72,0.67,0.025),lit,false)
-		block(Vector3(x,height+0.075,-25),Vector3(3.0,0.06,0.10),cyan if i%2==0 else pink,false)
+		var height: float = skyline_heights[i]
+		# Two contrasting facade modules, with a solid unlit service core.
+		var core_x: float = x+(2.65 if i%2==0 else -2.65)
+		block(Vector3(core_x,height*0.5,-22.984),Vector3(1.0,height-0.12,0.032),panel,false)
+		for level in range(int(height/3.0)):
+			var y: float = 1.5+float(level)*3.0
+			var cols: int = 3 if i%2==0 else 4
+			for k in range(cols):
+				var wx: float = x-1.95+float(k)*1.32 if i%2==0 else x-1.35+float(k)*1.14
+				var lit: Color = amber if (i+level+k)%9==0 else (blue if (level+k*2+i)%5==0 else dim_window)
+				block(Vector3(wx,y,-22.974),Vector3(0.86,1.42,0.024),lit,false)
+			block(Vector3(x,y+1.0,-22.965),Vector3(6.8,0.08,0.022),steel,false)
+		# Large, restrained service signage, rather than neon on every roof.
+		if i%3==1:
+			city_sign(Vector3(x,height-1.35,-22.92),0.0,"KAIRO / "+str(i+10),amber,0.018)
 	# Distant silhouettes sit outside the playable floor, with no colliders.
 	# They make the test district read as part of a larger city.
 	var distant := Color("#111b30")
 	var distant_alt := Color("#1a263c")
 	for i in range(12):
 		var x: float = -46.0+float(i)*8.4
-		var height: float = 16.0+float((i*7)%6)*4.5
+		var height: float = 30.0+float((i*7)%6)*6.0
 		var z: float = -39.0-float(i%3)*4.0
 		block(Vector3(x,height*0.5,z),Vector3(6.7,height,5.0),distant if i%2==0 else distant_alt,false)
 		block(Vector3(x,height+0.06,z),Vector3(4.4,0.12,0.12),pink if i%3==0 else blue,false)
@@ -346,7 +365,7 @@ func dress_city() -> void:
 		for i in range(6):
 			var x: float = float(side)*(35.0+float(i%2)*6.0)
 			var z: float = -24.0+float(i)*10.0
-			var height: float = 14.0+float((i*5)%5+int(side==1))*3.5+float(i%3)*3.0
+			var height: float = 26.0+float((i*3+int(side==1))%5)*5.0+float(i%3)*4.0
 			block(Vector3(x,height*0.5,z),Vector3(5.0,height,8.0),distant_alt,false)
 			block(Vector3(x-float(side)*2.51,height-0.5,z),Vector3(0.04,0.15,5.0),blue,false)
 

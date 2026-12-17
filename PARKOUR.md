@@ -1,7 +1,7 @@
-# NEON PARKOUR LAB v0.28
+# NEON PARKOUR LAB v0.29
 
 Godot 4.7 / Xogot. The editor scene is intentionally minimal; the training map is generated when Play starts.
-Compatibility renderer; no imported assets, external plugins, real-time lights or shadows. The first visual city pass introduces KAIRO Sector 07: dark street surfaces, illuminated-looking storefront signs, window bands, rooftop markings, and distant non-colliding skyline silhouettes. Existing playable collision geometry and all movement mechanics are preserved. Decorative boxes are grouped into static MultiMesh batches by color; signs use a small number of Label3D nodes.
+Compatibility renderer; no imported assets, external plugins, real-time lights or shadows. The first visual city pass introduces KAIRO Sector 07: dark street surfaces, illuminated-looking storefront signs, window bands, rooftop markings, and distant non-colliding skyline silhouettes. The second city pass makes the alley buildings 2.8–3.5 m deep while retaining their interior wall planes and 8 m height, deepens the front building and tower, and raises the rear city blocks to 18–39 m. Facades use larger floor/window modules, varied service cores and restrained roof lights. Roof areas and rear building geometry change; movement mechanics are unchanged. The first-person arm root is scaled to 82% and offset 0.14 m forward to reduce its actual projected screen size, without altering the player collision capsule. Decorative boxes are grouped into static MultiMesh batches by color; signs use a small number of Label3D nodes.
 
 - Landscape game orientation. Left stick: analog movement. Full stick: automatic sprint.
 - Right thumb: swipe to look. A horizontal drag of 40% of the viewport width turns the view 180 degrees, independent of screen aspect ratio. Vertical look sensitivity is unchanged. JUMP: jump. SLIDE: slide or queue a landing slide. RESET: return to spawn.
