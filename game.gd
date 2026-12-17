@@ -10,14 +10,11 @@ const KICK_SIDE: float = 9.5
 const KICK_UP: float = 8.5
 const DOUBLE_JUMP: float = 7.2
 const MANTLE_DURATION: float = 0.48
-# Visibility sampling is performed once per completed mantle.
-const MANTLE_VIEW_DEPTHS = [1.3, 2.3]
-const MANTLE_VIEW_OFFSETS = [0.0, -0.42, 0.42]
-const MANTLE_MIN_VISIBLE: int = 4
-const MANTLE_VIEW_MIN_DOWN_DEG: float = 5.0
-const MANTLE_VIEW_MAX_DOWN_DEG: float = 65.0
-const MANTLE_VIEW_MAX_HEADING_DEG: float = 35.0
-const MANTLE_EXIT_SPEED: float = 3.0
+# Low-step auto-hop settings (world units in metres).
+const AUTO_STEP_MIN: float = 0.12
+const AUTO_STEP_MAX: float = 0.80
+const AUTO_STEP_MARGIN: float = 0.35
+const AUTO_STEP_INPUT: float = 0.35
 const CLIMB_REACH: float = 0.82
 const WALL_REACH: float = 0.95
 const WALL_TANGENT_INPUT: float = 0.20
@@ -45,7 +42,6 @@ var mantle_active: bool:
 	get:
 		return state == MoveState.MANTLE
 var air_jump_ready: bool = true
-var mantle_lock: bool = false
 var mantle_elapsed: float = 0.0
 var mantle_start := Vector3.ZERO
 var mantle_lift := Vector3.ZERO
@@ -189,7 +185,6 @@ func reset() -> void:
 	reattach_delay = 0.0
 	kick_lock = 0.0
 	air_jump_ready = true
-	mantle_lock = false
 	mantle_elapsed = 0.0
 	stick = Vector2.ZERO
 	sprint = false
@@ -257,6 +252,49 @@ func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vect
 
 func clear_wall() -> void:
 	state = MoveState.FREE
+
+func try_auto_step(direction: Vector3) -> bool:
+	# Only grounded, intentional movement calls this. First reject
+	# unobstructed travel with one low ray, then measure a real step top.
+	if direction.length_squared() < AUTO_STEP_INPUT*AUTO_STEP_INPUT:
+		return false
+	var forward := direction.normalized()
+	var feet := body.global_position
+	var speed: float = maxf(Vector2(body.velocity.x,body.velocity.z).length(),direction.length()*(DASH if sprint else WALK))
+	var reach: float = clampf(0.42+speed*0.19,0.65,2.45)
+	var low_origin := feet+Vector3.UP*AUTO_STEP_MIN
+	var face := cast_ray(low_origin,low_origin+forward*reach)
+	if face.is_empty():
+		return false
+	var normal: Vector3 = face["normal"]
+	if absf(normal.y) > 0.2 or normal.dot(forward) > -0.45:
+		return false
+	var face_point: Vector3 = face["position"]
+	var sample := Vector3(face_point.x,feet.y,face_point.z)+forward*0.40
+	var top := cast_ray(sample+Vector3.UP*(AUTO_STEP_MAX+0.12),sample+Vector3.UP*0.06)
+	if top.is_empty() or int(top["collider_id"]) != int(face["collider_id"]):
+		return false
+	var top_normal: Vector3 = top["normal"]
+	var top_point: Vector3 = top["position"]
+	var height: float = top_point.y-feet.y
+	if top_normal.y < 0.85 or height < AUTO_STEP_MIN or height > AUTO_STEP_MAX:
+		return false
+	# Check capsule headroom and a clear passage above the step.
+	var lift := Vector3.UP*(height+0.10)
+	var raised := body.global_transform
+	raised.origin += lift
+	if body.test_move(body.global_transform,lift):
+		return false
+	var across := Vector3(sample.x-feet.x,0.0,sample.z-feet.z)
+	if body.test_move(raised,across):
+		return false
+	# Scale the hop to the step rather than using the full manual jump.
+	body.velocity.y = sqrt(2.0*GRAVITY*(height+AUTO_STEP_MARGIN))
+	coyote = 0.0
+	jump_buffer = 0.0
+	# Prevent the low face from immediately becoming a wall-run/climb.
+	reattach_delay = maxf(reattach_delay,0.30)
+	return true
 
 func try_front_climb(axis: Vector2, direction: Vector3) -> void:
 	if reattach_delay > 0.0 or not sprint or axis.y >= -0.65:
@@ -375,79 +413,6 @@ func smooth_step(t: float) -> float:
 	var x := clampf(t,0.0,1.0)
 	return x*x*(3.0-2.0*x)
 
-func roof_support(sample: Vector3) -> Dictionary:
-	# Detect a level, walkable surface at the same height as the landing.
-	var hit := cast_ray(sample+Vector3.UP*0.35,sample-Vector3.UP*0.35)
-	if hit.is_empty():
-		return {}
-	var normal: Vector3 = hit["normal"]
-	var point: Vector3 = hit["position"]
-	if normal.y < 0.85 or absf(point.y-sample.y) > 0.15:
-		return {}
-	return hit
-
-func support_is_visible(support: Dictionary, view_rect: Rect2, eye: Vector3) -> bool:
-	var point: Vector3 = support["position"]
-	if not camera.is_position_in_frustum(point):
-		return false
-	if not view_rect.has_point(camera.unproject_position(point)):
-		return false
-	# Extend a little past the surface, so the ray really hits it.
-	var ray_direction := (point-eye).normalized()
-	var hit := cast_ray(eye,point+ray_direction*0.05)
-	if hit.is_empty() or int(hit["collider_id"]) != int(support["collider_id"]):
-		return false
-	var hit_pos: Vector3 = hit["position"]
-	var hit_normal: Vector3 = hit["normal"]
-	return hit_pos.distance_to(point) <= 0.10 and hit_normal.y >= 0.85
-
-func mantle_view_angle_ok(move_forward: Vector3) -> bool:
-	# Evaluate the player's actual camera orientation, not the temporary
-	# animation pitch or the horizontal direction of the body alone.
-	var gaze := -camera.global_transform.basis.z.normalized()
-	var down_deg: float = rad_to_deg(asin(clampf(-gaze.y,-1.0,1.0)))
-	if down_deg < MANTLE_VIEW_MIN_DOWN_DEG or down_deg > MANTLE_VIEW_MAX_DOWN_DEG:
-		return false
-	var flat_gaze := Vector3(gaze.x,0.0,gaze.z).normalized()
-	return flat_gaze.dot(move_forward) >= cos(deg_to_rad(MANTLE_VIEW_MAX_HEADING_DEG))
-
-func mantle_can_flow(direction: Vector3) -> bool:
-	if direction.length_squared() < 0.04:
-		return false
-	var forward := direction.normalized()
-	# Never accelerate back toward the edge just climbed.
-	if forward.dot(-wall_normal) < 0.55:
-		return false
-	# Reject incompatible viewing angles before spending any physics rays.
-	if not mantle_view_angle_ok(forward):
-		return false
-	var side := forward.cross(Vector3.UP).normalized()
-	var viewport_rect := get_viewport().get_visible_rect()
-	var size := viewport_rect.size
-	if size.x <= 0.0 or size.y <= 0.0:
-		return false
-	# Exclude the extreme screen edges and lower UI area.
-	var view_rect := Rect2(viewport_rect.position+size*Vector2(0.08,0.10),size*Vector2(0.84,0.80))
-	var eye := camera.global_position
-	var landing := mantle_end-Vector3.UP*0.06
-	var visible: int = 0
-	var far_visible: int = 0
-	for depth in MANTLE_VIEW_DEPTHS:
-		for lateral in MANTLE_VIEW_OFFSETS:
-			var sample := landing+forward*float(depth)+side*float(lateral)
-			var support := roof_support(sample)
-			# Both centerline points must have support. A narrow ledge
-			# or an approaching drop is not a reason to keep running.
-			if support.is_empty():
-				if float(lateral) == 0.0:
-					return false
-				continue
-			if support_is_visible(support,view_rect,eye):
-				visible += 1
-				if float(depth) == float(MANTLE_VIEW_DEPTHS[1]):
-					far_visible += 1
-	return visible >= MANTLE_MIN_VISIBLE and far_visible >= 2
-
 func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 	mantle_elapsed = minf(MANTLE_DURATION,mantle_elapsed+dt)
 	var t := mantle_elapsed/MANTLE_DURATION
@@ -481,16 +446,11 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 		camera.rotation.x = 0.0
 		camera.rotation.z = 0.0
 		camera.position.y = 0.0
-		# Evaluate the actual final view, not the pre-climb camera angle.
+		# No forced pause or camera-angle gate: resume the live input.
 		var direction := body.global_transform.basis*Vector3(axis.x,0,axis.y)
-		var moving: bool = axis.length() > 0.10
-		var flow: bool = moving and body.is_on_floor() and mantle_can_flow(direction)
-		mantle_lock = moving and not flow
-		sprint = wants_sprint and flow
-		if flow:
-			# Smoothly hand off to normal acceleration, not an instant dash.
-			var speed: float = minf(MANTLE_EXIT_SPEED,axis.length()*(DASH if wants_sprint else WALK))
-			body.velocity = direction.normalized()*speed
+		sprint = wants_sprint
+		if axis.length() > INPUT_DEADZONE:
+			body.velocity = direction*(DASH if wants_sprint else WALK)
 
 func wall_kick(direction: Vector3) -> void:
 	var tangent := direction.slide(wall_normal)
@@ -519,7 +479,7 @@ func perform_double_jump(direction: Vector3) -> void:
 	reattach_delay = maxf(reattach_delay,0.12)
 
 func update_camera(dt: float) -> void:
-	var fov_goal: float = 92.0 if (sprint or state == MoveState.WALL_RUN) and not mantle_lock else 82.0
+	var fov_goal: float = 92.0 if (sprint or state == MoveState.WALL_RUN) else 82.0
 	camera.fov = lerpf(camera.fov,fov_goal,1.0-exp(-8.0*dt))
 	var tilt: float = -wall_normal.dot(body.global_transform.basis.x)*0.10 if state == MoveState.WALL_RUN else 0.0
 	camera.rotation.z = lerpf(camera.rotation.z,tilt,1.0-exp(-10.0*dt))
@@ -542,17 +502,6 @@ func _physics_process(dt: float) -> void:
 		jump_buffer = 0.0
 		advance_mantle(dt,axis,wants_sprint)
 		return
-	if mantle_lock:
-		if axis.length() <= 0.10:
-			mantle_lock = false
-		else:
-			# Stay still after topping out until the movement stick is released.
-			sprint = false
-			jump_buffer = 0.0
-			body.velocity = Vector3(0,-0.5,0)
-			body.move_and_slide()
-			update_camera(dt)
-			return
 	sprint = wants_sprint
 	var direction := body.global_transform.basis*Vector3(axis.x,0,axis.y)
 	var grounded := body.is_on_floor()
@@ -572,10 +521,15 @@ func _physics_process(dt: float) -> void:
 		coyote = maxf(0.0,coyote-dt)
 	# Give an intentional ground jump priority over automatic wall attachment.
 	var ground_jump: bool = jump_buffer > 0.0 and coyote > 0.0 and not wall_run
+	var auto_step: bool = false
 	if ground_jump:
 		body.velocity.y = JUMP
 		coyote = 0.0
 		jump_buffer = 0.0
+	elif grounded and not wall_run:
+		auto_step = try_auto_step(direction)
+		if not auto_step:
+			try_front_climb(axis,direction)
 	elif not wall_run:
 		try_front_climb(axis,direction)
 	if wall_run:
@@ -583,7 +537,7 @@ func _physics_process(dt: float) -> void:
 		if mantle_active:
 			advance_mantle(dt,axis,wants_sprint)
 			return
-	var launched: bool = ground_jump
+	var launched: bool = ground_jump or auto_step
 	var redirected: bool = false
 	if jump_buffer > 0.0:
 		if wall_run:
