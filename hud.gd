@@ -118,8 +118,10 @@ func _draw() -> void:
 	var center := area()*0.5
 	draw_line(center-Vector2(6,0)*s,center+Vector2(6,0)*s,ink,1.5*s)
 	draw_line(center-Vector2(0,6)*s,center+Vector2(0,6)*s,ink,1.5*s)
-	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.4",20,tint)
-	var mode: String = "WALL RUN" if wall else ("AUTO DASH" if sprint else "WALK")
+	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.5",20,tint)
+	var climb: bool = game.get("wall_climb")
+	var kick: float = game.get("kick_lock")
+	var mode: String = "WALL CLIMB" if climb else ("WALL RUN" if wall else ("WALL KICK" if kick > 0.0 else ("AUTO DASH" if sprint else "WALK")))
 	var player: CharacterBody3D = game.get("body")
 	if is_instance_valid(player):
 		label_at(Vector2(35,55)*s,"%s   %.1f m/s" % [mode,Vector2(player.velocity.x,player.velocity.z).length()],15,ink)
