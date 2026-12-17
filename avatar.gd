@@ -4,6 +4,8 @@ extends Node3D
 const RUN_PHASE_PER_METRE: float = 0.9
 const UPPER_LENGTH: float = 0.32
 const FOREARM_LENGTH: float = 0.34
+const INWARD_SWING: float = 0.22
+const FIGURE_EIGHT_SWING: float = 0.12
 var game: Node3D
 var player: CharacterBody3D
 var hands: Array[Node3D] = []
@@ -126,9 +128,9 @@ func _process(dt: float) -> void:
 		mantle_t = float(game.get("mantle_progress"))
 	for i in range(2):
 		var side: float = -1.0 if i == 0 else 1.0
-		var phase: float = sin(stride+float(i)*PI)*moving_blend
 		var goal := Vector3(side*0.27,-0.44,-0.58)
 		var pitch: float = -0.10
+		var yaw: float = 0.0
 		var roll: float = side*0.08
 		if mantling:
 			# Reach over the edge, then press both hands down together
@@ -148,24 +150,34 @@ func _process(dt: float) -> void:
 			pitch = 0.24
 			roll = side*0.04
 		else:
-			# Two linked segments pivot from the shoulder. The fist
-			# drives forward on one side while the opposite elbow
-			# retracts behind the view, instead of bobbing in place.
-			var swing: float = sin(stride+float(i)*PI)
+			# Shoulder flexion plus a small inward sweep: the forward fist
+			# approaches the chest centre, the returning elbow opens out.
+			# A second harmonic separates the outgoing/returning paths.
+			var cycle: float = stride+float(i)*PI
+			var swing: float = sin(cycle)
+			var loop: float = sin(2.0*cycle)*FIGURE_EIGHT_SWING
 			var shoulder_angle: float = 0.35+swing*1.05
 			var forearm_angle: float = shoulder_angle+1.25-swing*0.15
+			var upper_lateral: float = side*(0.04-0.14*swing+loop*0.5)
+			var fore_lateral: float = side*(-0.17-INWARD_SWING*swing+loop)
+			# Normalization preserves segment lengths around the shoulder.
+			var upper_dir := Vector3(upper_lateral,-cos(shoulder_angle),-sin(shoulder_angle)).normalized()
+			var fore_dir := Vector3(fore_lateral,-cos(forearm_angle),-sin(forearm_angle)).normalized()
 			var shoulder := shoulder_position(side)
-			var elbow := shoulder+Vector3(0,-cos(shoulder_angle),-sin(shoulder_angle))*UPPER_LENGTH
-			var wrist := elbow+Vector3(0,-cos(forearm_angle),-sin(forearm_angle))*FOREARM_LENGTH
+			var elbow := shoulder+upper_dir*UPPER_LENGTH
+			var wrist := elbow+fore_dir*FOREARM_LENGTH
 			goal = goal.lerp(wrist,moving_blend)
-			pitch = lerpf(-0.10,forearm_angle-PI*0.5,moving_blend)
-			roll = lerpf(side*0.08,side*0.025,moving_blend)
+			pitch = lerpf(-0.10,asin(clampf(fore_dir.y,-1.0,1.0)),moving_blend)
+			yaw = lerpf(0.0,atan2(-fore_dir.x,-fore_dir.z),moving_blend)
+			roll = lerpf(side*0.08,side*(0.06+swing*0.08),moving_blend)
 		if mantling:
 			hands[i].position = goal
 			hands[i].rotation.x = pitch
+			hands[i].rotation.y = yaw
 			hands[i].rotation.z = roll
 		else:
 			hands[i].position = hands[i].position.lerp(goal,blend)
 			hands[i].rotation.x = lerpf(hands[i].rotation.x,pitch,blend)
+			hands[i].rotation.y = lerp_angle(hands[i].rotation.y,yaw,blend)
 			hands[i].rotation.z = lerpf(hands[i].rotation.z,roll,blend)
 		update_upper_arm(i,side,running and moving_blend > 0.08)
