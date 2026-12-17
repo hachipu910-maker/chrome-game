@@ -62,14 +62,20 @@ func _process(dt: float) -> void:
 		stride = 0.0
 		moving_blend = 0.0
 	var climbing: bool = game.get("wall_climb")
+	var on_wall: bool = game.get("wall_run")
 	var mantling: bool = game.get("mantle_active")
 	var on_step: bool = game.get("step_active")
-	var airborne: bool = climbing or (not player.is_on_floor() and not on_step)
+	var airborne: bool = not on_wall and not player.is_on_floor() and not on_step
 	var horizontal: float = Vector2(displacement.x,displacement.z).length()
 	var running: bool = not airborne and not mantling
+	# All running states share the same swing; vertical displacement
+	# drives its cadence on a climb, scaled to normal dash speed.
+	var travel: float = horizontal
+	if climbing:
+		travel = maxf(0.0,displacement.y)* (10.5/5.8)
 	if running:
-		stride = fposmod(stride+horizontal*RUN_PHASE_PER_METRE,TAU)
-	var speed: float = horizontal/maxf(dt,0.001)
+		stride = fposmod(stride+travel*RUN_PHASE_PER_METRE,TAU)
+	var speed: float = travel/maxf(dt,0.001)
 	var target_blend: float = clampf(speed/3.0,0.0,1.0) if running else 0.0
 	moving_blend = lerpf(moving_blend,target_blend,1.0-exp(-9.0*dt))
 	var blend: float = 1.0-exp(-14.0*dt)
@@ -95,7 +101,7 @@ func _process(dt: float) -> void:
 				pitch = lerpf(0.45,-0.60,t)
 			roll = side*0.04
 		elif airborne:
-			# Jumping and vertical wall climbing use the identical pose.
+			# Free jumping and falling keep both hands extended.
 			goal = Vector3(side*0.27,-0.12,-0.77)
 			pitch = 0.24
 			roll = side*0.04
