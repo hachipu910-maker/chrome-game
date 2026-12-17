@@ -13,6 +13,7 @@ const KICK_UP: float = 8.5
 const DOUBLE_JUMP: float = 7.2
 const MANTLE_DURATION: float = 0.48
 const SLIDE_SPEED: float = 13.0
+const SLIDE_JUMP: float = 10.5
 const SLIDE_DURATION: float = 0.85
 const SLIDE_DRAG: float = 8.0
 const SLIDE_HEIGHT: float = 0.90
@@ -275,10 +276,10 @@ func advance_slide(dt: float, direction: Vector3) -> void:
 	var grounded := body.is_on_floor()
 	if jump_buffer > 0.0:
 		if grounded and can_stand():
-			# Carry the slide's horizontal momentum into a normal jump.
+			# Carry the slide's horizontal momentum into a boosted jump.
 			var launch := slide_dir*slide_speed
 			end_slide()
-			body.velocity = Vector3(launch.x,JUMP,launch.z)
+			body.velocity = Vector3(launch.x,SLIDE_JUMP,launch.z)
 			jump_buffer = 0.0
 			coyote = 0.0
 			air_jump_ready = true
