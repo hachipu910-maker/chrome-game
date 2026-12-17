@@ -93,6 +93,8 @@ var mantle_end := Vector3.ZERO
 var wall_point := Vector3.ZERO
 var ray_query: PhysicsRayQueryParameters3D
 var materials: Dictionary = {}
+var city_surface_texture: Texture2D
+const CITY_SURFACE_SHADER = preload("res://city_surface.gdshader")
 var decoration_batches: Dictionary = {}
 var wall_id: int = 0
 var last_wall_id: int = 0
@@ -107,6 +109,7 @@ var climb_look_start: float = 0.0
 var climb_look_target: float = 0.0
 
 func _ready() -> void:
+	setup_city_atmosphere()
 	build_world()
 	body = CharacterBody3D.new()
 	body.name = "Player"
@@ -153,13 +156,63 @@ func _ready() -> void:
 	layer.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-func city_material(color: Color) -> StandardMaterial3D:
+func setup_city_atmosphere() -> void:
+	# Match the background to the shader's distant haze, no real-time lights.
+	var sky_environment := Environment.new()
+	sky_environment.background_mode = Environment.BG_COLOR
+	sky_environment.background_color = Color("#192639")
+	var world_environment := WorldEnvironment.new()
+	world_environment.environment = sky_environment
+	add_child(world_environment)
+
+func make_city_surface_texture() -> Texture2D:
+	# One shared periodic texture: R concrete, G metal, B asphalt.
+	# Generate once, not per building or frame.
+	var image := Image.create(128,128,false,Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 71207
+	for y in range(128):
+		for x in range(128):
+			var u: float = float(x)*TAU/128.0
+			var v: float = float(y)*TAU/128.0
+			var grain: float = rng.randf()-0.5
+			var mottling: float = sin(u*3.0+sin(v*2.0))*sin(v*4.0+cos(u*2.0))
+			var streak: float = sin(u*15.0+sin(v))*0.5+sin(u*7.0+v*0.4)*0.25
+			var concrete: float = clampf(0.64+0.16*mottling+0.11*streak+grain*0.34,0.14,1.0)
+			var metal: float = clampf(0.70+0.10*sin(v*22.0)+0.10*mottling+grain*0.18,0.15,1.0)
+			var asphalt: float = clampf(0.56+0.09*mottling+grain*0.52,0.12,1.0)
+			image.set_pixel(x,y,Color(concrete,metal,asphalt,1.0))
+	image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
+
+func city_material(color: Color) -> Material:
 	if not materials.has(color):
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = color
+		if city_surface_texture == null:
+			city_surface_texture = make_city_surface_texture()
+		var mat := ShaderMaterial.new()
+		mat.shader = CITY_SURFACE_SHADER
+		mat.set_shader_parameter("base_color",color)
+		mat.set_shader_parameter("surface_map",city_surface_texture)
+		var kind: float = 0.0
+		var glow: float = 0.0
+		var hex: String = color.to_html(false)
+		# Explicit palette roles rather than treating every dark color as concrete.
+		if hex == "151d2a":
+			kind = 2.0
+		elif hex in ["45556d","59646b","64798d","303d47","755446","596f85","303b48","34404e","52605b"]:
+			kind = 1.0
+		elif hex in ["111827","151e29","192436"]:
+			kind = 3.0
+		elif hex in ["31dacd","ed498b","36c6bb"]:
+			kind = 3.0
+			glow = 1.0
+		elif hex in ["eab66c","4d7698","c6a268","567d99","c05d69"]:
+			kind = 3.0
+			glow = 0.63
+		mat.set_shader_parameter("surface_kind",kind)
+		mat.set_shader_parameter("glow_strength",glow)
 		materials[color] = mat
-	return materials[color] as StandardMaterial3D
+	return materials[color] as Material
 
 func block(at: Vector3, dimensions: Vector3, color: Color, solid: bool = true) -> void:
 	if not solid:
