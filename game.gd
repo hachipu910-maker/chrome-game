@@ -20,6 +20,9 @@ const MANTLE_VIEW_MAX_HEADING_DEG: float = 35.0
 const MANTLE_EXIT_SPEED: float = 3.0
 const CLIMB_REACH: float = 0.82
 const WALL_REACH: float = 0.95
+const WALL_TANGENT_INPUT: float = 0.20
+const WALL_TANGENT_SPEED: float = 0.50
+const INPUT_DEADZONE: float = 0.10
 
 enum MoveState { FREE, WALL_RUN, WALL_CLIMB, MANTLE }
 const SPAWN := Vector3(0, 0.1, 8)
@@ -56,6 +59,7 @@ var last_wall_normal := Vector3.ZERO
 var reattach_delay: float = 0.0
 var wall_time: float = 0.0
 var wall_normal := Vector3.ZERO
+var wall_run_dir := Vector3.ZERO
 var kick_lock: float = 0.0
 
 func _ready() -> void:
@@ -179,6 +183,7 @@ func reset() -> void:
 	last_wall_id = 0
 	last_wall_normal = Vector3.ZERO
 	wall_normal = Vector3.ZERO
+	wall_run_dir = Vector3.ZERO
 	wall_point = Vector3.ZERO
 	wall_time = 0.0
 	reattach_delay = 0.0
@@ -223,10 +228,21 @@ func is_blocked_face(hit: Dictionary) -> bool:
 	var normal: Vector3 = hit["normal"]
 	return id == last_wall_id and normal.dot(last_wall_normal) > 0.85
 
-func start_wall(hit: Dictionary, climb: bool) -> void:
+func choose_wall_tangent(normal: Vector3, direction: Vector3, incoming: Vector3) -> Vector3:
+	var tangent := Vector3.UP.cross(normal).normalized()
+	var input_dot: float = direction.dot(tangent)
+	if absf(input_dot) >= WALL_TANGENT_INPUT:
+		return tangent*signf(input_dot)
+	var speed_dot: float = incoming.dot(tangent)
+	if absf(speed_dot) >= WALL_TANGENT_SPEED:
+		return tangent*signf(speed_dot)
+	return -tangent if (-body.global_transform.basis.z).dot(tangent) < 0.0 else tangent
+
+func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vector3) -> void:
 	wall_id = hit["collider_id"]
 	wall_normal = hit["normal"]
 	wall_point = hit["position"]
+	wall_run_dir = choose_wall_tangent(wall_normal,direction,incoming)
 	last_wall_id = wall_id
 	last_wall_normal = wall_normal
 	state = MoveState.WALL_CLIMB if climb else MoveState.WALL_RUN
@@ -234,47 +250,50 @@ func start_wall(hit: Dictionary, climb: bool) -> void:
 	kick_lock = 0.0
 	coyote = 0.0
 	body.velocity.y = CLIMB_SPEED if climb else clampf(body.velocity.y,0.2,3.0)
+	if not climb:
+		var travel := wall_run_dir*DASH-wall_normal*1.5
+		body.velocity.x = travel.x
+		body.velocity.z = travel.z
 
 func clear_wall() -> void:
 	state = MoveState.FREE
 
-func try_attach(axis: Vector2, direction: Vector3, grounded: bool) -> void:
-	if reattach_delay > 0.0:
+func try_front_climb(axis: Vector2, direction: Vector3) -> void:
+	if reattach_delay > 0.0 or not sprint or axis.y >= -0.65:
 		return
-	if not sprint and (grounded or kick_lock <= 0.0 or axis.length() <= 0.2):
+	var forward := -body.global_transform.basis.z.normalized()
+	var front := wall_hit(forward,CLIMB_REACH)
+	if front.is_empty() or is_blocked_face(front):
 		return
-	var basis := body.global_transform.basis
-	var forward := -basis.z.normalized()
-	var right := basis.x.normalized()
-	# A front probe is sufficient for a grounded sprint. No jump is required.
-	if sprint and axis.y < -0.65:
-		var front := wall_hit(forward,CLIMB_REACH)
-		if not front.is_empty():
-			var normal: Vector3 = front["normal"]
-			if facing_wall(axis,direction,normal) and not is_blocked_face(front):
-				start_wall(front,true)
-				return
-	if grounded:
+	var normal: Vector3 = front["normal"]
+	if facing_wall(axis,direction,normal):
+		start_wall(front,true,direction,body.velocity)
+
+func try_contact_wall(axis: Vector2, direction: Vector3, incoming: Vector3) -> void:
+	# Reuse actual slide collisions, regardless of stick direction or sprint.
+	if reattach_delay > 0.0 or wall_run or body.is_on_floor():
 		return
-	# Side/diagonal probes are only needed when airborne and not attached.
 	var best: Dictionary = {}
-	var best_score: float = INF
-	var move_dir := direction.normalized()
-	for ray_dir in [right,-right,(right+forward).normalized(),(-right+forward).normalized(),(right-forward).normalized(),(-right-forward).normalized()]:
-		var hit := wall_hit(ray_dir,WALL_REACH)
-		if hit.is_empty() or is_blocked_face(hit):
-			continue
-		var normal: Vector3 = hit["normal"]
-		var approach: float = move_dir.dot(normal)
-		if approach > 0.42 or absf(approach) > 0.86:
-			continue
-		var point: Vector3 = hit["position"]
-		var score: float = (point-body.global_position-Vector3.UP*0.72).length_squared()
-		if score < best_score:
-			best_score = score
-			best = hit
-	if not best.is_empty():
-		start_wall(best,false)
+	var best_score: float = -INF
+	for i in range(body.get_slide_collision_count()):
+		var collision := body.get_slide_collision(i)
+		for j in range(collision.get_collision_count()):
+			var normal := collision.get_normal(j)
+			if absf(normal.y) > 0.2:
+				continue
+			normal = Vector3(normal.x,0.0,normal.z).normalized()
+			var hit := {"normal":normal,"collider_id":collision.get_collider_id(j),"position":collision.get_position(j)}
+			if is_blocked_face(hit):
+				continue
+			var climb: bool = sprint and facing_wall(axis,direction,normal)
+			var score: float = -incoming.dot(normal)+(100.0 if climb else 0.0)
+			if score > best_score:
+				best_score = score
+				best = hit
+	if best.is_empty():
+		return
+	var best_normal: Vector3 = best["normal"]
+	start_wall(best,sprint and facing_wall(axis,direction,best_normal),direction,incoming)
 
 func try_mantle() -> bool:
 	# Probe just inside the current wall face, looking downward for a roof.
@@ -309,7 +328,7 @@ func try_mantle() -> bool:
 	return false
 
 func update_wall(axis: Vector2, direction: Vector3, dt: float) -> void:
-	if not sprint:
+	if wall_climb and not sprint:
 		clear_wall()
 		return
 	var hit := wall_hit(-wall_normal,WALL_REACH)
@@ -324,7 +343,7 @@ func update_wall(axis: Vector2, direction: Vector3, dt: float) -> void:
 		return
 	wall_point = hit["position"]
 	wall_normal = normal
-	if facing_wall(axis,direction,wall_normal):
+	if sprint and facing_wall(axis,direction,wall_normal):
 		state = MoveState.WALL_CLIMB
 		# No timer or altitude limit for a vertical climb.
 		if try_mantle():
@@ -338,10 +357,16 @@ func update_wall(axis: Vector2, direction: Vector3, dt: float) -> void:
 		clear_wall()
 	else:
 		wall_time -= dt
-		if wall_time <= 0.0 or direction.normalized().dot(wall_normal) > 0.42:
+		if wall_time <= 0.0:
 			clear_wall()
 			return
-		var travel := direction.slide(wall_normal).normalized()*DASH-wall_normal*1.5
+		var tangent := Vector3.UP.cross(wall_normal).normalized()
+		var tangent_input: float = direction.dot(tangent)
+		if absf(tangent_input) >= WALL_TANGENT_INPUT:
+			wall_run_dir = tangent*signf(tangent_input)
+		else:
+			wall_run_dir = -tangent if wall_run_dir.dot(tangent) < 0.0 else tangent
+		var travel := wall_run_dir*DASH-wall_normal*1.5
 		body.velocity.x = travel.x
 		body.velocity.z = travel.z
 		body.velocity.y = maxf(-1.8,body.velocity.y-3.0*dt)
@@ -469,6 +494,8 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 
 func wall_kick(direction: Vector3) -> void:
 	var tangent := direction.slide(wall_normal)
+	if not wall_climb and tangent.length_squared() < 0.04:
+		tangent = wall_run_dir
 	var launch := tangent.normalized()*7.5+wall_normal*KICK_SIDE
 	if wall_climb:
 		launch = tangent.limit_length()*4.0+wall_normal*7.5
@@ -479,8 +506,20 @@ func wall_kick(direction: Vector3) -> void:
 	jump_buffer = 0.0
 	coyote = 0.0
 
+func perform_double_jump(direction: Vector3) -> void:
+	# Replace the entire launch velocity, including previous wall-kick momentum.
+	var target := Vector3.ZERO
+	if direction.length_squared() > INPUT_DEADZONE*INPUT_DEADZONE:
+		target = direction*(DASH if sprint else WALK)
+	body.velocity = Vector3(target.x,DOUBLE_JUMP,target.z)
+	air_jump_ready = false
+	jump_buffer = 0.0
+	coyote = 0.0
+	kick_lock = 0.0
+	reattach_delay = maxf(reattach_delay,0.12)
+
 func update_camera(dt: float) -> void:
-	var fov_goal: float = 92.0 if sprint and not mantle_lock else 82.0
+	var fov_goal: float = 92.0 if (sprint or state == MoveState.WALL_RUN) and not mantle_lock else 82.0
 	camera.fov = lerpf(camera.fov,fov_goal,1.0-exp(-8.0*dt))
 	var tilt: float = -wall_normal.dot(body.global_transform.basis.x)*0.10 if state == MoveState.WALL_RUN else 0.0
 	camera.rotation.z = lerpf(camera.rotation.z,tilt,1.0-exp(-10.0*dt))
@@ -538,33 +577,36 @@ func _physics_process(dt: float) -> void:
 		coyote = 0.0
 		jump_buffer = 0.0
 	elif not wall_run:
-		try_attach(axis,direction,grounded)
+		try_front_climb(axis,direction)
 	if wall_run:
 		update_wall(axis,direction,dt)
 		if mantle_active:
 			advance_mantle(dt,axis,wants_sprint)
 			return
 	var launched: bool = ground_jump
+	var redirected: bool = false
 	if jump_buffer > 0.0:
 		if wall_run:
 			wall_kick(direction)
 			launched = true
 		elif not grounded and air_jump_ready:
-			body.velocity.y = DOUBLE_JUMP
-			air_jump_ready = false
-			jump_buffer = 0.0
+			perform_double_jump(direction)
 			launched = true
+			redirected = true
 		else:
 			jump_buffer = maxf(0.0,jump_buffer-dt)
 	if not grounded and not wall_run and not launched:
 		body.velocity.y -= GRAVITY*dt
-	if not wall_run and kick_lock <= 0.0:
+	if not wall_run and kick_lock <= 0.0 and not redirected:
 		var target := direction*(DASH if sprint else WALK)
 		var h := Vector2(body.velocity.x,body.velocity.z).move_toward(Vector2(target.x,target.z),(32.0 if grounded else 13.0)*dt)
 		body.velocity.x = h.x
 		body.velocity.z = h.y
+	var incoming := body.velocity
 	body.move_and_slide()
 	if body.is_on_floor():
 		clear_wall()
 		air_jump_ready = true
+	elif not wall_run and not redirected:
+		try_contact_wall(axis,direction,incoming)
 	update_camera(dt)
