@@ -17,6 +17,7 @@ var moving_blend: float = 0.0
 func _ready() -> void:
 	player = game.get("body") as CharacterBody3D
 	previous_position = player.global_position
+	visible = false
 	var suit := Color("#34465a")
 	var glove := Color("#24323f")
 	var plate := Color("#60758a")
@@ -94,6 +95,21 @@ func _process(dt: float) -> void:
 	var airborne: bool = not on_wall and not player.is_on_floor() and not on_step
 	var horizontal: float = Vector2(displacement.x,displacement.z).length()
 	var running: bool = not airborne and not mantling
+	# Grounded idle hides the entire viewmodel, even while looking around.
+	# Use physics velocity rather than a render-frame displacement, so
+	# the hands do not flicker on frames between physics ticks.
+	var real_velocity := player.get_real_velocity()
+	var ground_speed: float = Vector2(real_velocity.x,real_velocity.z).length()
+	var idle: bool = player.is_on_floor() and not on_wall and not mantling and not on_step and ground_speed < 0.12
+	visible = not idle
+	if idle:
+		moving_blend = 0.0
+		for i in range(2):
+			var side: float = -1.0 if i == 0 else 1.0
+			hands[i].position = Vector3(side*0.27,-0.80,-0.58)
+			hands[i].rotation = Vector3.ZERO
+			upper_arms[i].visible = false
+		return
 	# All running states share the same swing; vertical displacement
 	# drives its cadence on a climb, scaled to normal dash speed.
 	var travel: float = horizontal
