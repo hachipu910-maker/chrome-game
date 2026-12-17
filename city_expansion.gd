@@ -301,11 +301,8 @@ func compact_block(x: float, z: float, width: float, depth: float, height: float
 			# Sparse strips preserve facade variation without excessive detail.
 			box(Vector3(sx,y,z-depth*0.23),Vector3(0.07,1.18,depth*0.29),WARM if (level+style+int(side))%7==0 else BLACK)
 			box(Vector3(sx,y,z+depth*0.23),Vector3(0.07,1.18,depth*0.29),COOL if (level+style)%5==0 else BLACK)
-	# A roof plant or setback volume adds height variation and jump targets.
-	var roof_x: float = x+service_side*width*0.21
+	# The articulated roof annex below replaces the older plant volume.
 	box(Vector3(x,height+0.04,z),Vector3(width-0.10,0.08,depth-0.10),PANEL)
-	box(Vector3(roof_x,height+0.55,z-depth*0.17),Vector3(width*0.29,1.1,depth*0.31),STEEL,true)
-	box(Vector3(roof_x,height+0.55,z-depth*0.17+depth*0.155+0.02),Vector3(width*0.22,0.65,0.04),BLACK)
 	box(Vector3(x-service_side*width*0.35,height+0.9,z+depth*0.27),Vector3(0.12,1.8,0.12),STEEL)
 	box(Vector3(x-service_side*width*0.35,height+1.82,z+depth*0.27),Vector3(0.3,0.08,0.3),RED)
 	# Utility pipes stay near the outer edge rather than blocking the street.
@@ -420,12 +417,12 @@ func vertical_links() -> void:
 	# Heights are the lower roof or intermediate access deck, not random.
 	bridge(-53.55,-58.8,4.0,2.6,24.0)
 	bridge(11.9,-59.0,4.7,2.6,18.0)
-	bridge(38.0,-58.9,5.0,2.7,12.0)
+	bridge(37.55,-58.9,5.0,2.7,12.0)
 	bridge(-52.8,-31.7,5.5,2.5,12.0)
 	bridge(38.8,-18.7,3.5,3.0,15.0)
 	bridge(-53.25,33.7,4.5,2.7,15.0)
 	bridge(38.8,34.0,3.5,2.8,12.0)
-	bridge(-38.9,46.7,3.5,2.8,18.0)
+	bridge(-39.2,46.7,3.5,2.8,18.0)
 	bridge(-13.8,59.0,5.5,2.5,15.0)
 	bridge(12.1,58.8,3.2,2.6,12.0)
 

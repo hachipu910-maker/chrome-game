@@ -42,12 +42,12 @@ func _process(dt: float) -> void:
 			var score: float = distance-(1.2 if active_ids.has(i) else 0.0)
 			ranked.append({"id":i,"score":score})
 	ranked.sort_custom(func(a: Dictionary,b: Dictionary) -> bool: return float(a["score"]) < float(b["score"]))
-	# Disable the previous shadow before enabling a new one.
-	for light in lights:
-		light.shadow_enabled = false
+	# Only slot zero can cast a shadow. Avoid resetting its shadow atlas
+	# allocation every refresh when the same fixture remains nearest.
 	for slot in range(POOL_SIZE):
 		var light := lights[slot]
 		if slot >= ranked.size():
+			light.shadow_enabled = false
 			light.visible = false
 			active_ids[slot] = -1
 			continue
@@ -57,6 +57,7 @@ func _process(dt: float) -> void:
 		var direction: Vector3 = f["direction"]
 		var radius: float = f["radius"]
 		if active_ids[slot] != id:
+			light.shadow_enabled = false
 			light.global_position = at
 			var up := Vector3.FORWARD if absf(direction.dot(Vector3.UP)) > 0.95 else Vector3.UP
 			light.look_at(at+direction,up)
@@ -65,4 +66,6 @@ func _process(dt: float) -> void:
 			active_ids[slot] = id
 		light.visible = true
 		# Real geometry shadow only for the closest relevant spotlight.
-		light.shadow_enabled = slot==0 and pos.distance_to(at)<radius+5.0
+		var should_shadow: bool = slot==0 and pos.distance_to(at)<radius+5.0
+		if light.shadow_enabled != should_shadow:
+			light.shadow_enabled = should_shadow
