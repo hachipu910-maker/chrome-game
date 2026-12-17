@@ -176,11 +176,11 @@ func _draw() -> void:
 	draw_arc(slide_pos(),42*s,0,TAU,48,slide_ink,2*s,true)
 	label_at(slide_pos()+Vector2(-22,5)*s,"SLIDE",14,slide_ink)
 	draw_circle(reset_pos(),28*s,Color(0.04,0.08,0.13,0.65))
-	label_at(reset_pos()+Vector2(-22,4)*s,"RESET",12)
+	label_at(reset_pos()+Vector2(-22,4)*s,"RETRY",12)
 	var center := area()*0.5
 	draw_line(center-Vector2(6,0)*s,center+Vector2(6,0)*s,ink,1.5*s)
 	draw_line(center-Vector2(0,6)*s,center+Vector2(0,6)*s,ink,1.5*s)
-	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB v2.0.0",20,tint)
+	label_at(Vector2(35,32)*s,"CHROME / TIME TRIAL",20,tint)
 	var mode := motion_label()
 	var air_ready: bool = game.get("air_jump_ready")
 	label_at(Vector2(35,75)*s,"AIR JUMP READY" if air_ready else "AIR JUMP USED",13,tint if air_ready else ink)
