@@ -98,6 +98,8 @@ const CITY_SURFACE_SHADER = preload("res://city_surface.gdshader")
 var city_lighting: Node3D
 var decoration_batches: Dictionary = {}
 var window_frame_batches: Dictionary = {}
+var sign_materials: Dictionary = {}
+const CITY_ART = preload("res://city_art.gd")
 var wall_id: int = 0
 var last_wall_id: int = 0
 var last_wall_normal := Vector3.ZERO
@@ -163,14 +165,20 @@ func _ready() -> void:
 func setup_city_atmosphere() -> void:
 	# Cool ambient fill and depth fog; local pools use real spot lights.
 	var sky_environment := Environment.new()
-	sky_environment.background_mode = Environment.BG_COLOR
-	sky_environment.background_color = Color("#192639")
+	var sky_material := PanoramaSkyMaterial.new()
+	sky_material.panorama = CITY_ART.night_panorama()
+	var sky := Sky.new()
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	sky.sky_material = sky_material
+	sky_environment.sky = sky
+	sky_environment.background_mode = Environment.BG_SKY
 	sky_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	sky_environment.ambient_light_color = Color("#b8c8e0")
-	sky_environment.ambient_light_energy = 0.70
+	sky_environment.ambient_light_color = Color("#d1c6d7")
+	sky_environment.ambient_light_energy = 0.82
 	sky_environment.fog_enabled = true
-	sky_environment.fog_light_color = Color("#192639")
-	sky_environment.fog_density = 0.009
+	sky_environment.fog_light_color = Color("#343040")
+	sky_environment.fog_density = 0.0075
+	sky_environment.fog_sky_affect = 0.12
 	var world_environment := WorldEnvironment.new()
 	world_environment.environment = sky_environment
 	add_child(world_environment)
@@ -193,8 +201,8 @@ func make_city_surface_texture() -> Texture2D:
 			var pit: float = 0.16 if grain < -0.44 and aggregate > 0.25 else 0.0
 			var crack: float = 0.17 if absf(sin(u*3.0+v*2.0+0.45*sin(v*8.0)))<0.025 and mottling>0.1 else 0.0
 			var runoff: float = pow(maxf(0.0,sin(u*12.0+0.28*sin(v*2.0))),9.0)*(0.5+0.5*cos(v*2.0))
-			var concrete: float = clampf(0.66+0.18*mottling-0.18*runoff+0.09*streak+grain*0.31+aggregate*0.05-pit-crack,0.12,1.0)
-			var metal: float = clampf(0.72+0.08*sin(v*44.0)+0.10*mottling-0.15*runoff+grain*0.17-pit*0.6,0.14,1.0)
+			var concrete: float = clampf(0.70+0.055*mottling-0.045*runoff+grain*0.17+aggregate*0.045-pit*0.45-crack*0.35,0.30,1.0)
+			var metal: float = clampf(0.75+0.025*sin(v*44.0)+0.055*mottling-0.07*runoff+grain*0.12-pit*0.35,0.30,1.0)
 			var asphalt: float = clampf(0.53+0.12*mottling+grain*0.48+aggregate*0.13-crack,0.10,1.0)
 			image.set_pixel(x,y,Color(concrete,metal,asphalt,1.0))
 	image.generate_mipmaps()
@@ -212,13 +220,17 @@ func city_material(color: Color) -> Material:
 		var glow: float = 0.0
 		var hex: String = color.to_html(false)
 		# Explicit palette roles rather than treating every dark color as concrete.
-		if hex == "151d2a":
+		if hex in ["151d2a","303139","292a30","3c383c","45434a"]:
 			kind = 2.0
 		elif hex in ["45556d","59646b","64798d","303d47","755446","596f85","303b48","34404e","52605b","66717b"]:
 			kind = 1.0
+		elif hex in ["4d4d46","66635b","57534c","74675c","53534f","615a55"]:
+			kind = 4.0
+		elif hex == "242d36":
+			kind = 5.0
 		elif hex in ["111827","151e29","192436"]:
 			kind = 3.0
-		elif hex in ["31dacd","ed498b","36c6bb","f5d7a3","a3d4e9","eaa68a"]:
+		elif hex in ["31dacd","ed498b","36c6bb","f5d7a3","a3d4e9","eaa68a","b991ec","e6b45e"]:
 			kind = 3.0
 			glow = 1.0
 		elif hex in ["eab66c","4d7698","c6a268","567d99","c05d69"]:
@@ -332,39 +344,41 @@ func flush_window_frames() -> void:
 	window_frame_batches.clear()
 
 func city_sign(at: Vector3, facing: float, words: String, color: Color, pixels: float = 0.015) -> void:
-	# The supplied position is near the facade; attach a shallow casing
-	# and mount the text just in front of its inset face.
-	var font := ThemeDB.fallback_font
-	var text_width: float = font.get_string_size(words,HORIZONTAL_ALIGNMENT_LEFT,-1,48).x*pixels
-	var w: float = maxf(0.8,text_width+0.28)
-	var height: float = 48.0*pixels+0.25
+	# Replace every floating world label with a single printed texture on
+	# a real panel. Lettering, icon, border and wear are inseparable.
+	var w: float = clampf(float(words.length())*30.0*pixels+0.30,0.75,4.6)
+	var height: float = clampf(48.0*pixels+0.23,0.48,1.0)
 	var frame := Color("#303d47")
-	var ink := Color("#111827")
-	wall_piece(at,facing,Vector3(0,0,-0.08),Vector3(w*0.82,height*0.74,0.22),frame)
-	wall_piece(at,facing,Vector3(0,0,0.035),Vector3(w,height,0.14),frame)
-	wall_piece(at,facing,Vector3(0,0,0.110),Vector3(w-0.13,height-0.12,0.025),ink)
-	for side in [-1,1]:
-		wall_piece(at,facing,Vector3(0,float(side)*(height*0.5-0.045),0.13),Vector3(w-0.12,0.035,0.035),color)
-		wall_piece(at,facing,Vector3(float(side)*(w*0.5-0.10),0,0.13),Vector3(0.045,height*0.66,0.035),frame)
-	var sign := Label3D.new()
-	sign.text = words
-	sign.font = font
-	sign.font_size = 48
-	sign.pixel_size = pixels
-	sign.modulate = color
-	sign.outline_size = 0
-	sign.shaded = false
-	sign.position = at+Basis(Vector3.UP,facing)*Vector3(0,0,0.132)
-	sign.rotation.y = facing
-	add_child(sign)
+	wall_piece(at,facing,Vector3(0,0,-0.13),Vector3(w*0.86,height*0.80,0.36),frame)
+	wall_piece(at,facing,Vector3(0,0,0.025),Vector3(w,height,0.12),frame)
+	var key: String = words+"|"+color.to_html(false)
+	if not sign_materials.has(key):
+		var mat := StandardMaterial3D.new()
+		var art: Texture2D = CITY_ART.sign_texture(words,color)
+		mat.albedo_texture = art
+		mat.roughness = 0.88
+		mat.emission_enabled = true
+		mat.emission = Color.WHITE
+		mat.emission_texture = art
+		mat.emission_energy_multiplier = 0.27
+		sign_materials[key] = mat
+	var quad := QuadMesh.new()
+	quad.size = Vector2(w-0.065,height-0.065)
+	var display := MeshInstance3D.new()
+	display.mesh = quad
+	display.material_override = sign_materials[key] as Material
+	display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	display.position = at+Basis(Vector3.UP,facing)*Vector3(0,0,0.088)
+	display.rotation.y = facing
+	add_child(display)
 
 func amber_city_marker(index: int) -> Color:
 	return Color("#eab66c") if index%3==0 else Color("#4d7698")
 
 func build_world() -> void:
-	var floor_color := Color("#151d2a")
-	var wall_color := Color("#273348")
-	var platform_color := Color("#39485e")
+	var floor_color := Color("#303139")
+	var wall_color := Color("#4b4a48")
+	var platform_color := Color("#5a6063")
 	var cyan := Color("#31dacd")
 	var pink := Color("#ed498b")
 	block(Vector3(0,-0.5,0), Vector3(132,1,132),floor_color)
@@ -410,6 +424,7 @@ func build_world() -> void:
 	dress_city()
 	var expansion = preload("res://city_expansion.gd").new()
 	expansion.build(self)
+	CITY_ART.street_core(self)
 	flush_city_decorations()
 	flush_window_frames()
 

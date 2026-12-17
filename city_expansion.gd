@@ -2,17 +2,17 @@ extends RefCounted
 # Hand-authored districts built from reusable low-poly parts.
 # All traversable volumes are solid; decorative pieces are batched by game.gd.
 var world
-const CONCRETE := Color("#424b54")
-const DARK := Color("#25303d")
-const STEEL := Color("#59646b")
-const PANEL := Color("#303d47")
+const CONCRETE := Color("#777169")
+const DARK := Color("#373c45")
+const STEEL := Color("#66717b")
+const PANEL := Color("#485968")
 const BLACK := Color("#151e29")
 const WARM := Color("#c6a268")
 const COOL := Color("#567d99")
 const CYAN := Color("#36c6bb")
 const RED := Color("#c05d69")
-const RUST := Color("#755446")
-const OLIVE := Color("#52605b")
+const RUST := Color("#925f48")
+const OLIVE := Color("#666d57")
 
 func box(at: Vector3, size: Vector3, color: Color, solid: bool = false) -> void:
 	world.block(at,size,color,solid)
@@ -296,15 +296,18 @@ func compact_block(x: float, z: float, width: float, depth: float, height: float
 		# Raised coping on the terrace is decorative, never a hidden collider.
 		box(Vector3(x,lower+0.05,z+depth*0.5-0.12),Vector3(width,0.10,0.24),STEEL)
 	articulate_block(x,z,width,depth,lower,style,false)
+	street_front(x,z,width,depth,style)
 	roof_annex(top_x,top_z,top_w,top_d,height,style)
 	# Vary signs and light placement rather than outlining every tower.
 	var front: float = z+depth*0.5
 	var key: int = absi(roundi(x*3.0+z*7.0))
-	var neon: Color = CYAN if style%2==0 else Color("#ed498b")
+	var neon: Color = [CYAN,Color("#e6b45e"),Color("#ed498b"),Color("#b991ec")][style]
 	if key%3==0:
 		var sx: float = x-width*0.39
 		box(Vector3(sx,lower*0.56,front+0.115),Vector3(0.24,lower*0.56,0.23),DARK)
 		box(Vector3(sx,lower*0.56,front+0.25),Vector3(0.07,lower*0.52,0.055),neon)
+		if key%6==0:
+			world.city_lighting.register_fixture(Vector3(sx,3.7,front+0.7),Vector3(0,-0.9,0.45),neon,10.0)
 	if style==0 or (style==2 and key%3==0):
 		var names: Array[String] = ["KAIRO / 24","NIGHT SUPPLY","UNIT 07","REPAIR / DATA"]
 		sign_at(Vector3(x,3.0,front+0.25),0.0,names[key%names.size()],neon,minf(0.009,width/650.0))
@@ -314,7 +317,15 @@ func compact_block(x: float, z: float, width: float, depth: float, height: float
 
 func compact_tier(x: float, z: float, width: float, depth: float, base: float, height: float, style: int) -> void:
 	var shells: Array[Color] = [CONCRETE,DARK,OLIVE,PANEL]
-	box(Vector3(x,base+height*0.5,z),Vector3(width,height,depth),shells[style],true)
+	var key: int = absi(roundi(x*7.0+z*3.0))
+	var shell: Color = shells[style]
+	if style==0 and key%3==0:
+		shell = Color("#90675c")
+	elif style==2 and key%3==1:
+		shell = Color("#897e64")
+	elif style==3 and key%3==2:
+		shell = Color("#5a647c")
+	box(Vector3(x,base+height*0.5,z),Vector3(width,height,depth),shell,true)
 	var front: float = z+depth*0.5
 	var rear: float = z-depth*0.5
 	var levels: int = int(height/3.0)
@@ -328,11 +339,15 @@ func compact_tier(x: float, z: float, width: float, depth: float, base: float, h
 		var y: float = base+1.6+float(level)*3.0
 		if level%2==0:
 			box(Vector3(x,y+1.05,front+0.08),Vector3(width-0.08,0.20,0.28),STEEL)
+			box(Vector3(x,y+0.90,front+0.018),Vector3(width-0.14,0.075,0.035),Color("#34353a"))
 		for col in range(columns):
 			var wx: float = x+(float(col)+0.5)*width/float(columns)-width*0.5
 			var lit: Color = BLACK
 			if (level+style)%4!=2:
 				lit = WARM if (level*3+col+style)%9<2 else (COOL if (level+col*2+style)%7==0 else BLACK)
+			if (level+col+style)%5==0:
+				# Runoff belongs below a sill, not spread across a random wall.
+				box(Vector3(wx-0.12,y-0.92,front+0.009),Vector3(0.14,0.52,0.018),Color("#53534f"))
 			world.city_window(Vector3(wx,y,front),0.0,width/float(columns)-0.36,1.38,lit)
 			world.city_window(Vector3(wx,y,rear),PI,width/float(columns)-0.40,1.28,COOL if (level+col+style)%6==0 else BLACK)
 		for side in [-1,1]:
@@ -499,3 +514,31 @@ func street_details() -> void:
 		crate(spec.x-1.4,spec.z,0,Vector3(0.7,0.72,0.8),RUST)
 		box(Vector3(spec.x+1.25,0.65,spec.z),Vector3(0.62,1.30,0.55),DARK,true)
 		box(Vector3(spec.x+1.25,1.1,spec.z+0.29),Vector3(0.42,0.16,0.035),Color("#a3d4e9"))
+
+# Street-facing architecture plus thin visual-only paving; no new trip hazards.
+func street_front(x: float, z: float, w: float, d: float, style: int) -> void:
+	var front: float = z+d*0.5
+	var edge: float = minf(w*0.86,8.0)
+	var key: int = absi(roundi(x*9.0+z*5.0))
+	var paving: Color = Color("#66635b") if style==0 else Color("#4d4d46")
+	box(Vector3(x,0.014,front+0.47),Vector3(edge,0.028,0.90),paving)
+	box(Vector3(x,0.032,front+0.89),Vector3(edge,0.034,0.12),Color("#74675c"))
+	for j in range(maxi(2,int(edge/0.95))):
+		var xx: float = x-edge*0.5+float(j)*0.95
+		box(Vector3(xx,0.031,front+0.47),Vector3(0.025,0.014,0.80),Color("#292a30"))
+	if key%2==0:
+		box(Vector3(x,0.018,front+1.15),Vector3(minf(edge*0.55,2.6),0.026,0.38),Color("#242d36"))
+	# Low facade plinth, service cabinet, cable trunk and vent grilles.
+	box(Vector3(x,0.34,front+0.052),Vector3(w-0.12,0.68,0.12),Color("#4d4d46"))
+	var sx: float = x+w*0.38
+	box(Vector3(sx,1.12,front+0.15),Vector3(0.42,0.66,0.30),STEEL)
+	box(Vector3(sx,1.13,front+0.31),Vector3(0.29,0.41,0.025),DARK)
+	box(Vector3(sx,1.37,front+0.33),Vector3(0.065,0.065,0.035),Color("#e6b45e"))
+	box(Vector3(sx,2.38,front+0.12),Vector3(0.08,2.0,0.09),RUST)
+	if key%3==0:
+		box(Vector3(x-w*0.30,2.14,front+0.17),Vector3(0.8,0.48,0.31),DARK)
+		for j in range(4):
+			box(Vector3(x-w*0.30,1.96+float(j)*0.11,front+0.34),Vector3(0.68,0.045,0.05),STEEL)
+	if key%5==0:
+		# Small printed service placards, not floating 3D text.
+		sign_at(Vector3(x+w*0.20,1.72,front+0.055),0.0,"NO ENTRY" if style==1 else "UNIT "+str(key%90+10),Color("#e6b45e"),0.0034)

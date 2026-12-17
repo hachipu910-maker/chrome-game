@@ -28,20 +28,24 @@ void fragment() {
 		tex_scale = 0.75;
 	}
 	vec3 texel = texture(surface_map, uv * tex_scale).rgb;
-	float pattern = 0.57 + texel.r * 0.66;
+	float pattern = 0.83 + texel.r * 0.24;
 	if (surface_kind > 0.5 && surface_kind < 1.5) {
-		pattern = 0.73 + texel.g * 0.40;
+		pattern = 0.86 + texel.g * 0.20;
 	} else if (surface_kind > 1.5 && surface_kind < 2.5) {
 		pattern = 0.62 + texel.b * 0.66;
+	} else if (surface_kind > 4.5) {
+		pattern = 0.86 + texel.b * 0.22;
+	} else if (surface_kind > 3.5) {
+		pattern = 0.78 + texel.r * 0.36;
 	} else if (surface_kind > 2.5) {
 		pattern = 0.98;
 	}
 	// Baked-looking directional fill complements real local illumination.
 	vec3 light_dir = normalize(vec3(-0.48,0.84,0.36));
-	float face_light = 0.70 + 0.42 * max(dot(n,light_dir),0.0);
+	float face_light = 0.82 + 0.28 * max(dot(n,light_dir),0.0);
 	face_light *= mix(0.72,1.0,smoothstep(-0.9,0.1,n.y));
 	float grime = mix(0.83,1.0,smoothstep(0.0,1.8,city_pos.y));
-	if (surface_kind > 2.5) {
+	if (surface_kind > 2.5 && surface_kind < 3.5) {
 		grime = 1.0;
 	}
 	vec3 result = base_color.rgb * pattern * face_light * grime;
@@ -50,9 +54,10 @@ void fragment() {
 	// ambient light and local spotlights now produce illumination and shadows.
 	float metal_surface = step(0.5,surface_kind) * (1.0-step(1.5,surface_kind));
 	ALBEDO = result * (1.0-glow_strength*0.6);
-	ROUGHNESS = mix(0.94,0.65,metal_surface);
-	SPECULAR = mix(0.12,0.26,metal_surface);
+	float damp = step(4.5,surface_kind);
+	ROUGHNESS = mix(mix(0.94,0.65,metal_surface),0.26,damp);
+	SPECULAR = mix(mix(0.12,0.26,metal_surface),0.46,damp);
 	// Subtle emission increase only for the dedicated saturated neon palette.
 	float neon_boost = mix(0.83,1.18,step(0.95,glow_strength));
-	EMISSION = result * 0.12 + base_color.rgb * glow_strength * neon_boost;
+	EMISSION = result * 0.10 + base_color.rgb * glow_strength * neon_boost;
 }
