@@ -216,11 +216,13 @@ func build_world() -> void:
 		block(Vector3(0,0.012,12.0-float(i)*2.6),Vector3(0.12,0.024,1.3),Color("#64798d"),false)
 
 func look(relative: Vector2) -> void:
-	# Any intentional camera input takes priority over entry assistance.
+	# Climb entry owns pitch for the full short assist, even when a
+	# look drag was already in progress. Yaw remains freely controllable.
 	if relative.length_squared() > 0.0:
-		climb_look_elapsed = CLIMB_LOOK_TIME
 		mantle_look_assist = false
 	body.rotate_y(-relative.x*0.0036)
+	if wall_climb and climb_look_elapsed < CLIMB_LOOK_TIME:
+		return
 	head.rotation.x = clampf(head.rotation.x-relative.y*0.0036,-1.43,1.43)
 
 func jump() -> void:
