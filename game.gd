@@ -91,6 +91,7 @@ var mantle_end := Vector3.ZERO
 var wall_point := Vector3.ZERO
 var ray_query: PhysicsRayQueryParameters3D
 var materials: Dictionary = {}
+var decoration_batches: Dictionary = {}
 var wall_id: int = 0
 var last_wall_id: int = 0
 var last_wall_normal := Vector3.ZERO
@@ -148,36 +149,74 @@ func _ready() -> void:
 	layer.add_child(hud)
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-func block(at: Vector3, dimensions: Vector3, color: Color, solid: bool = true) -> void:
-	var mesh := BoxMesh.new()
-	mesh.size = dimensions
+func city_material(color: Color) -> StandardMaterial3D:
 	if not materials.has(color):
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.albedo_color = color
 		materials[color] = mat
-	mesh.material = materials[color]
+	return materials[color] as StandardMaterial3D
+
+func block(at: Vector3, dimensions: Vector3, color: Color, solid: bool = true) -> void:
+	if not solid:
+		# Store static decorative geometry as transforms, not individual nodes.
+		if not decoration_batches.has(color):
+			decoration_batches[color] = []
+		var transforms: Array = decoration_batches[color]
+		transforms.append(Transform3D(Basis.IDENTITY.scaled(dimensions),at))
+		return
+	var mesh := BoxMesh.new()
+	mesh.size = dimensions
+	mesh.material = city_material(color)
+	var obstacle := StaticBody3D.new()
+	add_child(obstacle)
+	obstacle.position = at
 	var visual := MeshInstance3D.new()
 	visual.mesh = mesh
-	visual.position = at
-	if solid:
-		var obstacle := StaticBody3D.new()
-		add_child(obstacle)
-		obstacle.position = at
-		visual.position = Vector3.ZERO
-		obstacle.add_child(visual)
-		var shape := BoxShape3D.new()
-		shape.size = dimensions
-		var collision := CollisionShape3D.new()
-		collision.shape = shape
-		obstacle.add_child(collision)
-	else:
-		add_child(visual)
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	obstacle.add_child(visual)
+	var shape := BoxShape3D.new()
+	shape.size = dimensions
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	obstacle.add_child(collision)
+
+func flush_city_decorations() -> void:
+	# One draw batch per palette color instead of hundreds of mesh nodes.
+	var unit := BoxMesh.new()
+	unit.size = Vector3.ONE
+	for color in decoration_batches:
+		var transforms: Array = decoration_batches[color]
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = unit
+		batch.instance_count = transforms.size()
+		for i in range(transforms.size()):
+			batch.set_instance_transform(i,transforms[i])
+		var display := MultiMeshInstance3D.new()
+		display.multimesh = batch
+		display.material_override = city_material(color)
+		display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(display)
+	decoration_batches.clear()
+
+func city_sign(at: Vector3, facing: float, words: String, color: Color, pixels: float = 0.015) -> void:
+	var sign := Label3D.new()
+	sign.text = words
+	sign.font_size = 48
+	sign.pixel_size = pixels
+	sign.modulate = color
+	sign.outline_size = 3
+	sign.outline_modulate = Color("#111827")
+	sign.shaded = false
+	sign.position = at
+	sign.rotation.y = facing
+	add_child(sign)
 
 func build_world() -> void:
-	var floor_color := Color("#202c40")
-	var wall_color := Color("#34435d")
-	var platform_color := Color("#4e6077")
+	var floor_color := Color("#151d2a")
+	var wall_color := Color("#273348")
+	var platform_color := Color("#39485e")
 	var cyan := Color("#31dacd")
 	var pink := Color("#ed498b")
 	block(Vector3(0,-0.5,0), Vector3(60,1,60),floor_color)
@@ -214,6 +253,102 @@ func build_world() -> void:
 		block(Vector3(x,h+0.03,-25),Vector3(6,0.06,4),pink if i%2==0 else cyan,false)
 	for i in range(12):
 		block(Vector3(0,0.012,12.0-float(i)*2.6),Vector3(0.12,0.024,1.3),Color("#64798d"),false)
+	dress_city()
+	flush_city_decorations()
+
+func dress_city() -> void:
+	var ink := Color("#111827")
+	var panel := Color("#202e42")
+	var steel := Color("#45556d")
+	var cyan := Color("#31dacd")
+	var pink := Color("#ed498b")
+	var amber := Color("#eab66c")
+	var blue := Color("#4d7698")
+	var dim_window := Color("#192436")
+	# Roadside strips, paving seams and painted warning lines.
+	for side in [-1,1]:
+		var sign_side: float = float(side)
+		var tint: Color = cyan if side == -1 else pink
+		block(Vector3(sign_side*2.20,0.010,-5.0),Vector3(0.085,0.02,24.7),tint,false)
+		block(Vector3(sign_side*1.96,0.008,-5.0),Vector3(0.035,0.016,24.7),steel,false)
+		for j in range(12):
+			var z: float = 6.0-float(j)*2.0
+			block(Vector3(sign_side*2.46,0.012,z),Vector3(0.42,0.024,0.09),amber if j%4==0 else panel,false)
+		# Inner wall faces are flush with the existing collision surface.
+		var face: float = sign_side*2.725
+		var inward: float = -sign_side
+		for j in range(5):
+			var z: float = 4.5-float(j)*5.0
+			block(Vector3(face+inward*0.012,3.8,z),Vector3(0.024,7.4,0.10),steel,false)
+			for level in range(1,4):
+				var y: float = float(level)*1.9
+				block(Vector3(face+inward*0.010,y,z-2.1),Vector3(0.02,0.07,4.0),steel,false)
+				for k in range(3):
+					var wz: float = z-0.65-float(k)*1.28
+					block(Vector3(face+inward*0.013,y+0.56,wz),Vector3(0.025,0.74,0.95),ink,false)
+					var lit: Color = amber if (j+k+level)%7==0 else (blue if (j*2+k+level)%3==0 else dim_window)
+					block(Vector3(face+inward*0.025,y+0.56,wz),Vector3(0.022,0.54,0.77),lit,false)
+		# Long shop signs and vertical signal strips above the alley.
+		for j in range(2):
+			var z: float = 2.2-float(j)*11.0
+			block(Vector3(face+inward*0.018,1.85,z),Vector3(0.035,1.12,4.1),ink,false)
+			block(Vector3(face+inward*0.040,2.39,z),Vector3(0.025,0.065,4.0),tint,false)
+			block(Vector3(face+inward*0.040,1.31,z),Vector3(0.025,0.065,4.0),tint,false)
+			var words: String = ("KAIRO // 24H" if j == 0 else "NIGHT MARKET") if side == -1 else ("CHROME WORKS" if j == 0 else "DATA EXCHANGE")
+			city_sign(Vector3(face+inward*0.070,1.85,z),inward*PI*0.5,words,tint,0.010)
+		# Thin rooftop markings; nothing changes traversal collision.
+		for j in range(10):
+			block(Vector3(sign_side*3.0,8.065,6.0-float(j)*2.45),Vector3(0.32,0.012,0.12),amber,false)
+	# Front climbing building and tall tower: horizontal floors and window
+	# bays provide optical flow and height references during vertical runs.
+	for spec in [Vector4(0.0,-17.5,5.4,5.0),Vector4(-10.0,-7.5,18.0,5.0)]:
+		var x: float = spec.x
+		var z: float = spec.y
+		var height: float = spec.z
+		var width: float = spec.w
+		var levels: int = int(height/1.8)
+		for level in range(levels):
+			var y: float = 0.8+float(level)*1.8
+			for column in range(4):
+				var wx: float = x-width*0.5+0.72+float(column)*1.18
+				block(Vector3(wx,y,z+0.012),Vector3(0.97,0.96,0.024),ink,false)
+				var lit: Color = blue if (level+column)%3==0 else (amber if (level*2+column)%7==0 else dim_window)
+				block(Vector3(wx,y,z+0.025),Vector3(0.76,0.74,0.022),lit,false)
+			block(Vector3(x,y+0.64,z+0.036),Vector3(width-0.12,0.055,0.023),cyan if level%3==0 else steel,false)
+		block(Vector3(x,height-0.34,z+0.045),Vector3(width-0.2,0.18,0.035),pink if height>10.0 else cyan,false)
+	city_sign(Vector3(0,4.62,-17.43),0.0,"SECTOR 07",cyan,0.013)
+	city_sign(Vector3(-10,17.18,-7.43),0.0,"KAIRO // TOWER",pink,0.013)
+	# Existing skyline blocks gain warm office windows, cold data floors
+	# and simple rooftop identifiers.
+	for i in range(6):
+		var x: float = -24.0+float(i)*9.0
+		var height: float = 6.0+float(i%3)*4.0
+		for level in range(int(height/1.4)):
+			var y: float = 0.75+float(level)*1.4
+			for k in range(5):
+				var wx: float = x-2.35+float(k)*1.16
+				var lit: Color = amber if (i+level+k)%6==0 else (blue if (level+k*2+i)%4==0 else dim_window)
+				block(Vector3(wx,y,-22.98),Vector3(0.72,0.67,0.025),lit,false)
+		block(Vector3(x,height+0.075,-25),Vector3(3.0,0.06,0.10),cyan if i%2==0 else pink,false)
+	# Distant silhouettes sit outside the playable floor, with no colliders.
+	# They make the test district read as part of a larger city.
+	var distant := Color("#111b30")
+	var distant_alt := Color("#1a263c")
+	for i in range(12):
+		var x: float = -46.0+float(i)*8.4
+		var height: float = 16.0+float((i*7)%6)*4.5
+		var z: float = -39.0-float(i%3)*4.0
+		block(Vector3(x,height*0.5,z),Vector3(6.7,height,5.0),distant if i%2==0 else distant_alt,false)
+		block(Vector3(x,height+0.06,z),Vector3(4.4,0.12,0.12),pink if i%3==0 else blue,false)
+		for level in range(3):
+			block(Vector3(x,height-2.0-float(level)*2.1,z+2.51),Vector3(4.5,0.11,0.025),blue,false)
+	for side in [-1,1]:
+		for i in range(6):
+			var x: float = float(side)*(35.0+float(i%2)*6.0)
+			var z: float = -24.0+float(i)*10.0
+			var height: float = 14.0+float((i*5)%5+int(side==1))*3.5+float(i%3)*3.0
+			block(Vector3(x,height*0.5,z),Vector3(5.0,height,8.0),distant_alt,false)
+			block(Vector3(x-float(side)*2.51,height-0.5,z),Vector3(0.04,0.15,5.0),blue,false)
 
 func look(relative: Vector2, horizontal_fraction: float) -> void:
 	# Climb entry owns pitch for the full short assist, even when a
