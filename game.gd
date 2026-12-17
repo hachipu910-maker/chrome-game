@@ -215,12 +215,12 @@ func build_world() -> void:
 	for i in range(12):
 		block(Vector3(0,0.012,12.0-float(i)*2.6),Vector3(0.12,0.024,1.3),Color("#64798d"),false)
 
-func look(relative: Vector2) -> void:
+func look(relative: Vector2, horizontal_fraction: float) -> void:
 	# Climb entry owns pitch for the full short assist, even when a
 	# look drag was already in progress. Yaw remains freely controllable.
 	if relative.length_squared() > 0.0:
 		mantle_look_assist = false
-	body.rotate_y(-relative.x*0.0036)
+	body.rotate_y(-horizontal_fraction*TAU)
 	if wall_climb and climb_look_elapsed < CLIMB_LOOK_TIME:
 		return
 	head.rotation.x = clampf(head.rotation.x-relative.y*0.0036,-1.43,1.43)

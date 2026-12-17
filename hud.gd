@@ -73,7 +73,7 @@ func drag(id: int,p: Vector2,relative: Vector2) -> void:
 	if id == move_id:
 		set_axis(p)
 	elif id == look_id:
-		game.call("look",relative/ui_scale())
+		game.call("look",relative/ui_scale(),relative.x/maxf(area().x,1.0))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
@@ -177,7 +177,7 @@ func _draw() -> void:
 	var center := area()*0.5
 	draw_line(center-Vector2(6,0)*s,center+Vector2(6,0)*s,ink,1.5*s)
 	draw_line(center-Vector2(0,6)*s,center+Vector2(0,6)*s,ink,1.5*s)
-	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.25",20,tint)
+	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.26",20,tint)
 	var mode := motion_label()
 	var air_ready: bool = game.get("air_jump_ready")
 	label_at(Vector2(35,75)*s,"AIR JUMP READY" if air_ready else "AIR JUMP USED",13,tint if air_ready else ink)
