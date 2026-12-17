@@ -1,11 +1,10 @@
 shader_type spatial;
-render_mode unshaded, cull_back;
+render_mode diffuse_lambert, specular_schlick_ggx, cull_back;
 
 uniform vec4 base_color : source_color = vec4(0.3,0.34,0.38,1.0);
 uniform sampler2D surface_map : repeat_enable, filter_linear_mipmap;
 uniform float surface_kind = 0.0;
 uniform float glow_strength = 0.0;
-uniform vec4 haze_color : source_color = vec4(0.098,0.149,0.224,1.0);
 varying vec3 city_pos;
 varying vec3 city_normal;
 
@@ -29,7 +28,7 @@ void fragment() {
 		tex_scale = 0.75;
 	}
 	vec3 texel = texture(surface_map, uv * tex_scale).rgb;
-	float pattern = 0.78 + texel.r * 0.40;
+	float pattern = 0.57 + texel.r * 0.66;
 	if (surface_kind > 0.5 && surface_kind < 1.5) {
 		pattern = 0.73 + texel.g * 0.40;
 	} else if (surface_kind > 1.5 && surface_kind < 2.5) {
@@ -37,9 +36,9 @@ void fragment() {
 	} else if (surface_kind > 2.5) {
 		pattern = 0.98;
 	}
-	// Cheap fixed directional illumination; underside faces stay dark.
+	// Baked-looking directional fill complements real local illumination.
 	vec3 light_dir = normalize(vec3(-0.48,0.84,0.36));
-	float face_light = 0.55 + 0.60 * max(dot(n,light_dir),0.0);
+	float face_light = 0.70 + 0.42 * max(dot(n,light_dir),0.0);
 	face_light *= mix(0.72,1.0,smoothstep(-0.9,0.1,n.y));
 	float grime = mix(0.83,1.0,smoothstep(0.0,1.8,city_pos.y));
 	if (surface_kind > 2.5) {
@@ -47,7 +46,11 @@ void fragment() {
 	}
 	vec3 result = base_color.rgb * pattern * face_light * grime;
 	result = mix(result,base_color.rgb * 1.13,glow_strength);
-	// Distant contrast falls away without volumetric fog or shadow maps.
-	float fog = smoothstep(23.0,150.0,length(VERTEX))*0.86;
-	ALBEDO = mix(result,haze_color.rgb,fog);
+	// Fine material grain plus deliberately restrained highlights. Engine
+	// ambient light and local spotlights now produce illumination and shadows.
+	float metal_surface = step(0.5,surface_kind) * (1.0-step(1.5,surface_kind));
+	ALBEDO = result * (1.0-glow_strength*0.6);
+	ROUGHNESS = mix(0.94,0.65,metal_surface);
+	SPECULAR = mix(0.12,0.26,metal_surface);
+	EMISSION = result * 0.12 + base_color.rgb * glow_strength * 0.83;
 }

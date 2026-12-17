@@ -95,6 +95,7 @@ var ray_query: PhysicsRayQueryParameters3D
 var materials: Dictionary = {}
 var city_surface_texture: Texture2D
 const CITY_SURFACE_SHADER = preload("res://city_surface.gdshader")
+var city_lighting: Node3D
 var decoration_batches: Dictionary = {}
 var wall_id: int = 0
 var last_wall_id: int = 0
@@ -110,6 +111,8 @@ var climb_look_target: float = 0.0
 
 func _ready() -> void:
 	setup_city_atmosphere()
+	city_lighting = preload("res://city_lighting.gd").new()
+	add_child(city_lighting)
 	build_world()
 	body = CharacterBody3D.new()
 	body.name = "Player"
@@ -157,10 +160,16 @@ func _ready() -> void:
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func setup_city_atmosphere() -> void:
-	# Match the background to the shader's distant haze, no real-time lights.
+	# Cool ambient fill and depth fog; local pools use real spot lights.
 	var sky_environment := Environment.new()
 	sky_environment.background_mode = Environment.BG_COLOR
 	sky_environment.background_color = Color("#192639")
+	sky_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	sky_environment.ambient_light_color = Color("#b8c8e0")
+	sky_environment.ambient_light_energy = 0.70
+	sky_environment.fog_enabled = true
+	sky_environment.fog_light_color = Color("#192639")
+	sky_environment.fog_density = 0.009
 	var world_environment := WorldEnvironment.new()
 	world_environment.environment = sky_environment
 	add_child(world_environment)
@@ -168,19 +177,24 @@ func setup_city_atmosphere() -> void:
 func make_city_surface_texture() -> Texture2D:
 	# One shared periodic texture: R concrete, G metal, B asphalt.
 	# Generate once, not per building or frame.
-	var image := Image.create(128,128,false,Image.FORMAT_RGB8)
+	var image := Image.create(256,256,false,Image.FORMAT_RGB8)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 71207
-	for y in range(128):
-		for x in range(128):
-			var u: float = float(x)*TAU/128.0
-			var v: float = float(y)*TAU/128.0
+	for y in range(256):
+		for x in range(256):
+			var u: float = float(x)*TAU/256.0
+			var v: float = float(y)*TAU/256.0
 			var grain: float = rng.randf()-0.5
 			var mottling: float = sin(u*3.0+sin(v*2.0))*sin(v*4.0+cos(u*2.0))
 			var streak: float = sin(u*15.0+sin(v))*0.5+sin(u*7.0+v*0.4)*0.25
-			var concrete: float = clampf(0.64+0.16*mottling+0.11*streak+grain*0.34,0.14,1.0)
-			var metal: float = clampf(0.70+0.10*sin(v*22.0)+0.10*mottling+grain*0.18,0.15,1.0)
-			var asphalt: float = clampf(0.56+0.09*mottling+grain*0.52,0.12,1.0)
+			# Multiscale aggregate, isolated pits, oxidized streaks and hairline cracks.
+			var aggregate: float = sin(u*43.0+sin(v*19.0))*cos(v*37.0+sin(u*13.0))
+			var pit: float = 0.16 if grain < -0.44 and aggregate > 0.25 else 0.0
+			var crack: float = 0.17 if absf(sin(u*3.0+v*2.0+0.45*sin(v*8.0)))<0.025 and mottling>0.1 else 0.0
+			var runoff: float = pow(maxf(0.0,sin(u*12.0+0.28*sin(v*2.0))),9.0)*(0.5+0.5*cos(v*2.0))
+			var concrete: float = clampf(0.66+0.18*mottling-0.18*runoff+0.09*streak+grain*0.31+aggregate*0.05-pit-crack,0.12,1.0)
+			var metal: float = clampf(0.72+0.08*sin(v*44.0)+0.10*mottling-0.15*runoff+grain*0.17-pit*0.6,0.14,1.0)
+			var asphalt: float = clampf(0.53+0.12*mottling+grain*0.48+aggregate*0.13-crack,0.10,1.0)
 			image.set_pixel(x,y,Color(concrete,metal,asphalt,1.0))
 	image.generate_mipmaps()
 	return ImageTexture.create_from_image(image)
@@ -203,7 +217,7 @@ func city_material(color: Color) -> Material:
 			kind = 1.0
 		elif hex in ["111827","151e29","192436"]:
 			kind = 3.0
-		elif hex in ["31dacd","ed498b","36c6bb"]:
+		elif hex in ["31dacd","ed498b","36c6bb","f5d7a3","a3d4e9","eaa68a"]:
 			kind = 3.0
 			glow = 1.0
 		elif hex in ["eab66c","4d7698","c6a268","567d99","c05d69"]:
@@ -234,7 +248,8 @@ func block(at: Vector3, dimensions: Vector3, color: Color, solid: bool = true) -
 	obstacle.position = at
 	var visual := MeshInstance3D.new()
 	visual.mesh = mesh
-	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Only solid architecture casts dynamic shadows; fine decoration does not.
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	obstacle.add_child(visual)
 	var shape := BoxShape3D.new()
 	shape.size = dimensions
