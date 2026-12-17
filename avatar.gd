@@ -1,6 +1,6 @@
 extends Node3D
 # Camera-space hands: no body, legs, physics shapes or imported assets.
-# Shoulder/elbow-driven running arcs; stable air pose; synchronized mantle press.
+# Fixed-length two-link arm rig with directional blending and wrist twist.
 const RUN_PHASE_PER_METRE: float = 0.9
 const UPPER_LENGTH: float = 0.32
 const FOREARM_LENGTH: float = 0.34
@@ -10,6 +10,9 @@ var game: Node3D
 var player: CharacterBody3D
 var hands: Array[Node3D] = []
 var upper_arms: Array[MeshInstance3D] = []
+var upper_dirs: Array[Vector3] = []
+var fore_dirs: Array[Vector3] = []
+var wrist_twists: Array[float] = []
 var meshes: Dictionary = {}
 var materials: Dictionary = {}
 var previous_position := Vector3.ZERO
@@ -33,6 +36,9 @@ func _ready() -> void:
 		var upper := part(self,Vector3.ZERO,Vector3(0.13,1.0,0.14),suit)
 		upper.visible = false
 		upper_arms.append(upper)
+		upper_dirs.append(Vector3(0,-1,0))
+		fore_dirs.append(Vector3(0,-0.5,-0.8660254))
+		wrist_twists.append(0.0)
 		# Straight forearm from elbow to glove, rotating with the wrist.
 		part(hand,Vector3(0,0,FOREARM_LENGTH*0.5),Vector3(0.105,0.11,FOREARM_LENGTH),suit)
 		part(hand,Vector3(0,0,-0.035),Vector3(0.115,0.10,0.13),glove)
@@ -65,21 +71,42 @@ func part(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color, angles
 func shoulder_position(side: float) -> Vector3:
 	return Vector3(side*0.29,-0.36,0.02)
 
-func update_upper_arm(i: int, side: float, active: bool) -> void:
-	var upper := upper_arms[i]
-	upper.visible = active
-	if not active:
-		return
+# Solve a two-bone reach target with a down/outward elbow pole. Both
+# segments retain their actual lengths even during state transitions.
+func reach_directions(side: float, target: Vector3) -> Array[Vector3]:
 	var shoulder := shoulder_position(side)
-	var elbow := hands[i].position+hands[i].basis.z*FOREARM_LENGTH
-	var axis := elbow-shoulder
-	var length: float = axis.length()
-	if length < 0.001:
-		upper.visible = false
-		return
+	var offset := target-shoulder
+	var axis := offset.normalized()
+	if axis.length_squared() < 0.01:
+		axis = Vector3.FORWARD
+	var distance: float = clampf(offset.length(),0.12,UPPER_LENGTH+FOREARM_LENGTH-0.015)
+	var along: float = (UPPER_LENGTH*UPPER_LENGTH-FOREARM_LENGTH*FOREARM_LENGTH+distance*distance)/(2.0*distance)
+	var bend: float = sqrt(maxf(0.0,UPPER_LENGTH*UPPER_LENGTH-along*along))
+	var pole := Vector3(side*0.46,-1.0,0.0).slide(axis).normalized()
+	if pole.length_squared() < 0.01:
+		pole = Vector3.RIGHT.slide(axis).normalized()
+	var elbow := shoulder+axis*along+pole*bend
+	var wrist := shoulder+axis*distance
+	var result: Array[Vector3] = [(elbow-shoulder).normalized(),(wrist-elbow).normalized()]
+	return result
+
+func apply_pose(i: int, side: float, upper_goal: Vector3, fore_goal: Vector3, twist: float, blend: float) -> void:
+	upper_dirs[i] = upper_dirs[i].lerp(upper_goal,blend).normalized()
+	fore_dirs[i] = fore_dirs[i].lerp(fore_goal,blend).normalized()
+	wrist_twists[i] = lerp_angle(wrist_twists[i],twist,blend)
+	var shoulder := shoulder_position(side)
+	var elbow := shoulder+upper_dirs[i]*UPPER_LENGTH
+	var wrist := elbow+fore_dirs[i]*FOREARM_LENGTH
+	var upper := upper_arms[i]
 	upper.position = (shoulder+elbow)*0.5
-	upper.quaternion = Quaternion(Vector3.UP,axis/length)
-	upper.scale = Vector3(1.0,length,1.0)
+	upper.quaternion = Quaternion(Vector3.UP,upper_dirs[i])
+	upper.scale = Vector3(1.0,UPPER_LENGTH,1.0)
+	# The hand mesh extends backwards along local +Z, exactly to the elbow.
+	var palm_up := Vector3.UP
+	if absf(fore_dirs[i].dot(palm_up)) > 0.95:
+		palm_up = Vector3.BACK
+	hands[i].position = wrist
+	hands[i].basis = Basis.looking_at(fore_dirs[i],palm_up)*Basis(Vector3.FORWARD,wrist_twists[i])
 
 func _process(dt: float) -> void:
 	if not is_instance_valid(player) or not is_instance_valid(game):
@@ -98,9 +125,6 @@ func _process(dt: float) -> void:
 	var airborne: bool = not on_wall and not player.is_on_floor() and not on_step
 	var horizontal: float = Vector2(displacement.x,displacement.z).length()
 	var running: bool = not airborne and not mantling and not sliding
-	# Grounded idle hides the entire viewmodel, even while looking around.
-	# Use physics velocity rather than a render-frame displacement, so
-	# the hands do not flicker on frames between physics ticks.
 	var real_velocity := player.get_real_velocity()
 	var ground_speed: float = Vector2(real_velocity.x,real_velocity.z).length()
 	var idle: bool = player.is_on_floor() and not on_wall and not mantling and not on_step and not sliding and ground_speed < 0.12
@@ -108,84 +132,62 @@ func _process(dt: float) -> void:
 	if idle:
 		moving_blend = 0.0
 		for i in range(2):
-			var side: float = -1.0 if i == 0 else 1.0
-			hands[i].position = Vector3(side*0.27,-0.80,-0.58)
-			hands[i].rotation = Vector3.ZERO
-			upper_arms[i].visible = false
+			upper_dirs[i] = Vector3.DOWN
+			fore_dirs[i] = Vector3(0,-0.5,-0.8660254)
+			wrist_twists[i] = 0.0
 		return
-	# All running states share the same swing; vertical displacement
-	# drives its cadence on a climb, scaled to normal dash speed.
 	var travel: float = horizontal
 	if climbing:
-		travel = maxf(0.0,displacement.y)* (10.5/5.8)
+		travel = maxf(0.0,displacement.y)*(10.5/5.8)
 	if running:
 		stride = fposmod(stride+travel*RUN_PHASE_PER_METRE,TAU)
 	var speed: float = travel/maxf(dt,0.001)
 	var target_blend: float = clampf(speed/3.0,0.0,1.0) if running else 0.0
 	moving_blend = lerpf(moving_blend,target_blend,1.0-exp(-9.0*dt))
-	var blend: float = 1.0-exp(-14.0*dt)
-	var mantle_t: float = 0.0
-	if mantling:
-		mantle_t = float(game.get("mantle_progress"))
+	var blend: float = 1.0-exp(-18.0*dt)
+	var mantle_t: float = float(game.get("mantle_progress")) if mantling else 0.0
+	var slide_arm: int = int(game.get("slide_arm_index"))
 	for i in range(2):
 		var side: float = -1.0 if i == 0 else 1.0
-		hands[i].visible = not sliding or i == 1
-		var goal := Vector3(side*0.27,-0.44,-0.58)
-		var pitch: float = -0.10
-		var yaw: float = 0.0
-		var roll: float = side*0.08
+		var show_arm: bool = not sliding or i == slide_arm
+		hands[i].visible = show_arm
+		upper_arms[i].visible = show_arm
+		var target := Vector3(side*0.27,-0.66,-0.28)
+		var twist: float = side*0.10
+		var upper_goal := Vector3.DOWN
+		var fore_goal := Vector3.FORWARD
 		if mantling:
-			# Reach over the edge, then press both hands down together
-			# as the body lifts. The animation follows the actual mantle.
+			# Reach over the ledge and then press both palms down.
 			if mantle_t < 0.25:
 				var t: float = smoothstep(0.0,0.25,mantle_t)
-				goal = Vector3(side*0.27,lerpf(-0.12,0.17,t),lerpf(-0.77,-0.69,t))
-				pitch = lerpf(0.24,0.45,t)
+				target = Vector3(side*0.25,lerpf(-0.12,0.16,t),lerpf(-0.58,-0.50,t))
+				twist = side*lerpf(0.12,0.32,t)
 			else:
 				var t: float = smoothstep(0.25,0.90,mantle_t)
-				goal = Vector3(side*lerpf(0.27,0.32,t),lerpf(0.17,-0.52,t),lerpf(-0.69,-0.49,t))
-				pitch = lerpf(0.45,-0.60,t)
-			roll = side*0.04
+				target = Vector3(side*lerpf(0.25,0.32,t),lerpf(0.16,-0.52,t),lerpf(-0.50,-0.40,t))
+				twist = side*lerpf(0.32,0.55,t)
 		elif sliding:
-			# Right arm reaches forward, left arm stays out of view.
-			goal = Vector3(side*0.23,-0.23,-0.72)
-			pitch = 0.12
-			yaw = side*0.14
-			roll = side*0.13
+			target = Vector3(side*0.20,-0.18,-0.61)
+			twist = side*0.22
 		elif airborne:
-			# Free jumping and falling keep both hands extended.
-			goal = Vector3(side*0.27,-0.12,-0.77)
-			pitch = 0.24
-			roll = side*0.04
+			target = Vector3(side*0.26,-0.10,-0.61)
+			twist = side*0.12
 		else:
-			# Shoulder flexion plus a small inward sweep: the forward fist
-			# approaches the chest centre, the returning elbow opens out.
-			# A second harmonic separates the outgoing/returning paths.
+			# Shoulder rotates in a natural forward/back arc, with the
+			# elbow bending more on the forward drive and opening on return.
 			var cycle: float = stride+float(i)*PI
 			var swing: float = sin(cycle)
 			var loop: float = sin(2.0*cycle)*FIGURE_EIGHT_SWING
-			var shoulder_angle: float = 0.35+swing*1.05
-			var forearm_angle: float = shoulder_angle+1.25-swing*0.15
-			var upper_lateral: float = side*(0.04-0.14*swing+loop*0.5)
-			var fore_lateral: float = side*(-0.17-INWARD_SWING*swing+loop)
-			# Normalization preserves segment lengths around the shoulder.
-			var upper_dir := Vector3(upper_lateral,-cos(shoulder_angle),-sin(shoulder_angle)).normalized()
-			var fore_dir := Vector3(fore_lateral,-cos(forearm_angle),-sin(forearm_angle)).normalized()
-			var shoulder := shoulder_position(side)
-			var elbow := shoulder+upper_dir*UPPER_LENGTH
-			var wrist := elbow+fore_dir*FOREARM_LENGTH
-			goal = goal.lerp(wrist,moving_blend)
-			pitch = lerpf(-0.10,asin(clampf(fore_dir.y,-1.0,1.0)),moving_blend)
-			yaw = lerpf(0.0,atan2(-fore_dir.x,-fore_dir.z),moving_blend)
-			roll = lerpf(side*0.08,side*(0.06+swing*0.08),moving_blend)
-		if mantling:
-			hands[i].position = goal
-			hands[i].rotation.x = pitch
-			hands[i].rotation.y = yaw
-			hands[i].rotation.z = roll
-		else:
-			hands[i].position = hands[i].position.lerp(goal,blend)
-			hands[i].rotation.x = lerpf(hands[i].rotation.x,pitch,blend)
-			hands[i].rotation.y = lerp_angle(hands[i].rotation.y,yaw,blend)
-			hands[i].rotation.z = lerpf(hands[i].rotation.z,roll,blend)
-		update_upper_arm(i,side,running and moving_blend > 0.08)
+			var shoulder_angle: float = lerpf(0.02,0.32+swing*0.94,moving_blend)
+			var elbow_bend: float = lerpf(0.55,1.32+0.20*swing+0.08*cos(cycle),moving_blend)
+			var forearm_angle: float = shoulder_angle+elbow_bend
+			var upper_lateral: float = side*(0.035-0.13*swing+loop*0.40)*moving_blend
+			var fore_lateral: float = side*(-0.14-INWARD_SWING*swing+loop)*moving_blend
+			upper_goal = Vector3(upper_lateral,-cos(shoulder_angle),-sin(shoulder_angle)).normalized()
+			fore_goal = Vector3(fore_lateral,-cos(forearm_angle),-sin(forearm_angle)).normalized()
+			twist = side*(0.15+0.20*swing)*moving_blend
+		if not running:
+			var reach := reach_directions(side,target)
+			upper_goal = reach[0]
+			fore_goal = reach[1]
+		apply_pose(i,side,upper_goal,fore_goal,twist,1.0 if mantling else blend)

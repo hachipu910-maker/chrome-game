@@ -19,7 +19,8 @@ const SLIDE_HEIGHT: float = 0.90
 const STAND_HEIGHT: float = 1.80
 const SLIDE_EYE: float = 0.76
 const STAND_EYE: float = 1.62
-const SLIDE_LEAN: float = -0.21
+const SLIDE_LEAN: float = 0.21
+const SLIDE_ARM_SWITCH: float = 0.025
 # Low-step traversal settings (world units in metres).
 const AUTO_STEP_MIN: float = 0.12
 const AUTO_STEP_MAX: float = 0.80
@@ -43,6 +44,8 @@ var slide_queued: bool = false
 var slide_elapsed: float = 0.0
 var slide_speed: float = 0.0
 var slide_dir := Vector3.ZERO
+var slide_lean_input: float = 0.0
+var slide_arm_index: int = 0
 var slide_active: bool:
 	get:
 		return state == MoveState.SLIDE
@@ -247,6 +250,7 @@ func begin_slide(direction: Vector3, incoming: Vector3) -> void:
 		slide_dir = -body.global_transform.basis.z.normalized()
 	clear_wall()
 	state = MoveState.SLIDE
+	slide_arm_index = 1 if slide_lean_input < -0.12 else 0
 	slide_requested = false
 	slide_queued = false
 	slide_elapsed = 0.0
@@ -326,6 +330,8 @@ func reset() -> void:
 	slide_elapsed = 0.0
 	slide_speed = 0.0
 	slide_dir = Vector3.ZERO
+	slide_lean_input = 0.0
+	slide_arm_index = 0
 	set_slide_shape(false)
 	head.position.y = STAND_EYE
 	body.position = SPAWN
@@ -731,8 +737,15 @@ func update_camera(dt: float) -> void:
 	camera.fov = lerpf(camera.fov,fov_goal,1.0-exp(-8.0*dt))
 	var tilt: float = -wall_normal.dot(body.global_transform.basis.x)*0.10 if state == MoveState.WALL_RUN else 0.0
 	if slide_active:
-		tilt = SLIDE_LEAN
+		tilt = -SLIDE_LEAN*slide_lean_input
 	camera.rotation.z = lerpf(camera.rotation.z,tilt,1.0-exp(-10.0*dt))
+	if slide_active:
+		# Use the displayed roll, not the requested roll, to switch arms.
+		# A dead band keeps the last arm visible when moving straight.
+		if camera.rotation.z < -SLIDE_ARM_SWITCH:
+			slide_arm_index = 0
+		elif camera.rotation.z > SLIDE_ARM_SWITCH:
+			slide_arm_index = 1
 	camera.rotation.x = lerpf(camera.rotation.x,0.0,1.0-exp(-12.0*dt))
 	camera.position.y = lerpf(camera.position.y,0.0,1.0-exp(-12.0*dt))
 
@@ -747,6 +760,7 @@ func _physics_process(dt: float) -> void:
 	var keyboard := keys.length_squared() > 0.0
 	if keyboard:
 		axis = keys.limit_length()
+	slide_lean_input = clampf(axis.x,-1.0,1.0)
 	var wants_sprint: bool = axis.length() >= 0.93 and (not keyboard or Input.is_physical_key_pressed(KEY_SHIFT))
 	# An air press is retained until the next landing, including wall
 	# traversal; a ground press is a one-shot request.
