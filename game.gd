@@ -6,6 +6,8 @@ const JUMP: float = 7.8
 const GRAVITY: float = 20.0
 const WALL_LIMIT: float = 1.4
 const CLIMB_SPEED: float = 5.8
+const CLIMB_LOOK_UP_DEG: float = 35.0
+const CLIMB_LOOK_TIME: float = 0.18
 const KICK_SIDE: float = 9.5
 const KICK_UP: float = 8.5
 const DOUBLE_JUMP: float = 7.2
@@ -61,6 +63,9 @@ var wall_time: float = 0.0
 var wall_normal := Vector3.ZERO
 var wall_run_dir := Vector3.ZERO
 var kick_lock: float = 0.0
+var climb_look_elapsed: float = CLIMB_LOOK_TIME
+var climb_look_start: float = 0.0
+var climb_look_target: float = 0.0
 
 func _ready() -> void:
 	build_world()
@@ -167,6 +172,9 @@ func build_world() -> void:
 		block(Vector3(0,0.012,12.0-float(i)*2.6),Vector3(0.12,0.024,1.3),Color("#64798d"),false)
 
 func look(relative: Vector2) -> void:
+	# Any intentional camera input takes priority over entry assistance.
+	if relative.length_squared() > 0.0:
+		climb_look_elapsed = CLIMB_LOOK_TIME
 	body.rotate_y(-relative.x*0.0036)
 	head.rotation.x = clampf(head.rotation.x-relative.y*0.0036,-1.43,1.43)
 
@@ -178,6 +186,9 @@ func reset() -> void:
 	body.velocity = Vector3.ZERO
 	body.rotation = Vector3.ZERO
 	head.rotation = Vector3.ZERO
+	climb_look_elapsed = CLIMB_LOOK_TIME
+	climb_look_start = 0.0
+	climb_look_target = 0.0
 	camera.rotation = Vector3.ZERO
 	camera.position = Vector3.ZERO
 	camera.fov = 82.0
@@ -245,6 +256,15 @@ func choose_wall_tangent(normal: Vector3, direction: Vector3, incoming: Vector3)
 		return tangent*signf(speed_dot)
 	return -tangent if (-body.global_transform.basis.z).dot(tangent) < 0.0 else tangent
 
+func begin_climb() -> void:
+	# Trigger once on transition, never during continuous climbing.
+	if wall_climb:
+		return
+	state = MoveState.WALL_CLIMB
+	climb_look_start = head.rotation.x
+	climb_look_target = maxf(climb_look_start,deg_to_rad(CLIMB_LOOK_UP_DEG))
+	climb_look_elapsed = 0.0 if climb_look_target > climb_look_start else CLIMB_LOOK_TIME
+
 func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vector3) -> void:
 	wall_id = hit["collider_id"]
 	wall_normal = hit["normal"]
@@ -252,7 +272,11 @@ func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vect
 	wall_run_dir = choose_wall_tangent(wall_normal,direction,incoming)
 	last_wall_id = wall_id
 	last_wall_normal = wall_normal
-	state = MoveState.WALL_CLIMB if climb else MoveState.WALL_RUN
+	if climb:
+		begin_climb()
+	else:
+		state = MoveState.WALL_RUN
+		climb_look_elapsed = CLIMB_LOOK_TIME
 	air_jump_climb_ready = false
 	wall_time = WALL_LIMIT
 	kick_lock = 0.0
@@ -265,6 +289,7 @@ func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vect
 
 func clear_wall() -> void:
 	state = MoveState.FREE
+	climb_look_elapsed = CLIMB_LOOK_TIME
 
 func try_auto_step(direction: Vector3, dt: float) -> bool:
 	# Grounded movement only. The first ray rejects unobstructed travel.
@@ -414,6 +439,7 @@ func try_mantle() -> bool:
 		mantle_end = target
 		mantle_elapsed = 0.0
 		state = MoveState.MANTLE
+		climb_look_elapsed = CLIMB_LOOK_TIME
 		body.velocity = Vector3.ZERO
 		jump_buffer = 0.0
 		coyote = 0.0
@@ -421,7 +447,7 @@ func try_mantle() -> bool:
 	return false
 
 func update_wall(axis: Vector2, direction: Vector3, dt: float) -> void:
-	if wall_climb and not sprint:
+	if wall_climb and (not sprint or axis.y >= -0.65):
 		clear_wall()
 		return
 	var hit := wall_hit(-wall_normal,WALL_REACH)
@@ -436,18 +462,17 @@ func update_wall(axis: Vector2, direction: Vector3, dt: float) -> void:
 		return
 	wall_point = hit["position"]
 	wall_normal = normal
-	if sprint and facing_wall(axis,direction,wall_normal):
-		state = MoveState.WALL_CLIMB
-		# No timer or altitude limit for a vertical climb.
+	if wall_climb or (sprint and facing_wall(axis,direction,wall_normal)):
+		begin_climb()
+		# After entry, forward stick maintains climbing independently of
+		# view yaw. Lateral movement stays relative to the wall face.
 		if try_mantle():
 			return
 		body.velocity.y = CLIMB_SPEED
-		var travel := direction.slide(wall_normal).limit_length()*2.0-wall_normal*3.0
+		var wall_right := Vector3.UP.cross(wall_normal).normalized()
+		var travel := wall_right*axis.x*2.0-wall_normal*3.0
 		body.velocity.x = travel.x
 		body.velocity.z = travel.z
-	elif wall_climb:
-		# Releasing forward input or turning away ends the climb.
-		clear_wall()
 	else:
 		wall_time -= dt
 		if wall_time <= 0.0:
@@ -536,6 +561,10 @@ func perform_double_jump(direction: Vector3) -> void:
 	reattach_delay = maxf(reattach_delay,0.12)
 
 func update_camera(dt: float) -> void:
+	if wall_climb and climb_look_elapsed < CLIMB_LOOK_TIME:
+		climb_look_elapsed = minf(CLIMB_LOOK_TIME,climb_look_elapsed+dt)
+		var t: float = smooth_step(climb_look_elapsed/CLIMB_LOOK_TIME)
+		head.rotation.x = lerpf(climb_look_start,climb_look_target,t)
 	var fov_goal: float = 92.0 if (sprint or state == MoveState.WALL_RUN) else 82.0
 	camera.fov = lerpf(camera.fov,fov_goal,1.0-exp(-8.0*dt))
 	var tilt: float = -wall_normal.dot(body.global_transform.basis.x)*0.10 if state == MoveState.WALL_RUN else 0.0

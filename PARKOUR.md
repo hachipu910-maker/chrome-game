@@ -1,11 +1,11 @@
-# NEON PARKOUR LAB v0.13
+# NEON PARKOUR LAB v0.14
 
 Godot 4.7 / Xogot. The editor scene is intentionally minimal; the training map is generated when Play starts.
 Compatibility renderer; no imported assets, external plugins, real-time lights or shadows.
 
 - Landscape game orientation. Left stick: analog movement. Full stick: automatic sprint.
 - Right thumb: swipe to look. JUMP: jump. RESET: return to spawn.
-- Sprint directly toward a wall while facing it: climb automatically from the ground or air. Keep the stick forward. No climb timer or altitude limit.
+- Sprint directly toward a wall while facing it: climb automatically from the ground or air. On entry the camera pitches up toward 35 degrees over 0.18 seconds, unless already looking higher. Any manual look input cancels the assist; it never repeats during a continuous climb. Keep the stick forward to climb regardless of subsequent camera heading. No climb timer or altitude limit.
 - At a clear roof edge, a 0.48-second collision-checked mantle raises the player and moves them over the edge. On completion, resume movement at the current stick direction and walk/dash speed with no forced stop and no view-angle or visibility gate. Neutral input means no forced movement.
 - Grounded movement steps smoothly onto detected ledges 0.12–0.80 m high without a jump impulse. The capsule's lift and horizontal path are collision-checked; camera height changes directly with the capsule and horizontal travel continues at input speed. Releasing or sharply changing input cancels the assistance. Manual jump takes priority before the step starts; the second jump is not consumed.
 - Airborne contact with a vertical wall triggers a wall run for up to 1.4 seconds regardless of stick direction or sprint. A head-on sprint still triggers climbing. Tangential input selects the run direction; otherwise use incoming velocity, then view heading. JUMP on the wall: wall kick; chain onto a different wall face before landing. Side attachment reuses move_and_slide collision data rather than six proximity rays.
