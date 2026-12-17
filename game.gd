@@ -732,13 +732,22 @@ func _physics_process(dt: float) -> void:
 		axis = keys.limit_length()
 	slide_lean_input = clampf(axis.x,-1.0,1.0)
 	var wants_sprint: bool = axis.length() >= 0.93 and (not keyboard or Input.is_physical_key_pressed(KEY_SHIFT))
-	# An air press is retained until the next landing, including wall
-	# traversal; a ground press is a one-shot request.
+	# Slide cancels a side-wall run without adding a jump or queuing a slide.
 	var ground_slide_press: bool = false
 	if slide_requested:
 		slide_requested = false
-		if not slide_active:
-			if not body.is_on_floor() or wall_run or mantle_active or step_active:
+		if state == MoveState.WALL_RUN:
+			var tangent: Vector3 = wall_run_dir*DASH
+			var outward: Vector3 = wall_normal*2.0
+			var vertical_speed: float = minf(body.velocity.y,0.0)
+			clear_wall()
+			body.velocity = tangent+outward+Vector3.UP*vertical_speed
+			reattach_delay = 0.40
+			kick_lock = 0.18
+			air_jump_climb_ready = false
+			slide_queued = false
+		elif not slide_active:
+			if not body.is_on_floor() or wall_climb or mantle_active or step_active:
 				slide_queued = true
 			else:
 				ground_slide_press = true
