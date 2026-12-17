@@ -220,7 +220,7 @@ func look(relative: Vector2, horizontal_fraction: float) -> void:
 	# look drag was already in progress. Yaw remains freely controllable.
 	if relative.length_squared() > 0.0:
 		mantle_look_assist = false
-	body.rotate_y(-horizontal_fraction*TAU)
+	body.rotate_y(-horizontal_fraction*TAU*1.25)
 	if wall_climb and climb_look_elapsed < CLIMB_LOOK_TIME:
 		return
 	head.rotation.x = clampf(head.rotation.x-relative.y*0.0036,-1.43,1.43)
