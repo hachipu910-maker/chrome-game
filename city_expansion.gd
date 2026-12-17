@@ -39,8 +39,7 @@ func building(x: float, z: float, width: float, depth: float, height: float, bas
 			var lit: Color = BLACK
 			if (floor_index+style)%4 != 2:
 				lit = WARM if (j+floor_index*3+style)%7<2 else (COOL if (j*2+floor_index+style)%5==0 else BLACK)
-			box(Vector3(wx,y,front+0.025),Vector3(width/float(cols)-0.35,1.45,0.05),BLACK)
-			box(Vector3(wx,y,front+0.060),Vector3(width/float(cols)-0.58,1.22,0.035),lit)
+			world.city_window(Vector3(wx,y,front),0.0,width/float(cols)-0.35,1.45,lit)
 			if (j+floor_index+style)%4==0 and style%2==0:
 				air_unit(Vector3(wx,y-0.96,front+0.20))
 		# Asymmetric facade ribs and broad concrete floor seams.
@@ -53,7 +52,7 @@ func building(x: float, z: float, width: float, depth: float, height: float, bas
 			for j in range(count):
 				var wz: float = z-depth*0.5+depth*(float(j)+0.5)/float(count)
 				var side_lit: Color = WARM if (floor_index+j+style+int(side))%9==0 else BLACK
-				box(Vector3(sx,y,wz),Vector3(0.07,1.15,depth/float(count)-0.55),side_lit)
+				world.city_window(Vector3(sx-float(side)*0.035,y,wz),float(side)*PI*0.5,depth/float(count)-0.55,1.15,side_lit)
 	# Exterior utilities follow the building edge, leaving large climbable faces.
 	var pipe_x: float = x-width*0.5+0.30
 	box(Vector3(pipe_x,base+height*0.5,front+0.17),Vector3(0.16,height-0.15,0.16),RUST)
@@ -102,6 +101,7 @@ func bridge(x: float, z: float, width: float, depth: float, top: float) -> void:
 			var xx: float = x-width*0.5+width*float(i)/float(maxi(2,int(width/1.7)))
 			box(Vector3(xx,top+0.43,zz),Vector3(0.10,0.86,0.10),STEEL)
 		box(Vector3(x,top-0.25,zz),Vector3(width,0.055,0.04),WARM)
+	box(Vector3(x,top-0.59,z),Vector3(width*0.73,0.065,0.12),CYAN if roundi(x+z)%2==0 else Color("#a3d4e9"))
 
 func market_stall(x: float, z: float, color: Color) -> void:
 	box(Vector3(x,0.55,z),Vector3(2.5,1.1,1.0),PANEL,true)
@@ -277,41 +277,72 @@ func dense_infill() -> void:
 	compact_block(57.4,58.45,8.6,8.6,12,2)
 
 func compact_block(x: float, z: float, width: float, depth: float, height: float, style: int) -> void:
+	var lower: float = height
+	var top_w: float = width
+	var top_d: float = depth
+	var top_x: float = x
+	var top_z: float = z
+	# Tall buildings acquire actual stepped volumes, not lines on a box.
+	# All old mid-level bridge landings stay below the setback.
+	if height>=36.0:
+		lower = height-9.0
+		top_w = width*(0.74 if style%2==0 else 0.82)
+		top_d = depth*0.72
+		top_x = x+width*(0.06 if style%2==0 else -0.05)
+		top_z = z-depth*0.07
+	compact_tier(x,z,width,depth,0.0,lower,style)
+	if lower<height:
+		compact_tier(top_x,top_z,top_w,top_d,lower,height-lower,style)
+		# Raised coping on the terrace is decorative, never a hidden collider.
+		box(Vector3(x,lower+0.05,z+depth*0.5-0.12),Vector3(width,0.10,0.24),STEEL)
+	articulate_block(x,z,width,depth,lower,style,false)
+	roof_annex(top_x,top_z,top_w,top_d,height,style)
+	# Vary signs and light placement rather than outlining every tower.
+	var front: float = z+depth*0.5
+	var key: int = absi(roundi(x*3.0+z*7.0))
+	var neon: Color = CYAN if style%2==0 else Color("#ed498b")
+	if key%3==0:
+		var sx: float = x-width*0.39
+		box(Vector3(sx,lower*0.56,front+0.115),Vector3(0.24,lower*0.56,0.23),DARK)
+		box(Vector3(sx,lower*0.56,front+0.25),Vector3(0.07,lower*0.52,0.055),neon)
+	if style==0 or (style==2 and key%3==0):
+		var names: Array[String] = ["KAIRO / 24","NIGHT SUPPLY","UNIT 07","REPAIR / DATA"]
+		sign_at(Vector3(x,3.0,front+0.25),0.0,names[key%names.size()],neon,minf(0.009,width/650.0))
+		box(Vector3(x,2.55,front+0.21),Vector3(width*0.62,0.045,0.06),neon)
+	elif key%4==0:
+		box(Vector3(x,2.9,front+0.10),Vector3(width*0.40,0.065,0.10),Color("#a3d4e9"))
+
+func compact_tier(x: float, z: float, width: float, depth: float, base: float, height: float, style: int) -> void:
 	var shells: Array[Color] = [CONCRETE,DARK,OLIVE,PANEL]
-	box(Vector3(x,height*0.5,z),Vector3(width,height,depth),shells[style],true)
+	box(Vector3(x,base+height*0.5,z),Vector3(width,height,depth),shells[style],true)
 	var front: float = z+depth*0.5
 	var rear: float = z-depth*0.5
 	var levels: int = int(height/3.0)
 	var columns: int = maxi(2,int(width/2.4))
-	# Large dark facade recesses break up the building mass.
 	var service_side: float = -1.0 if style%2==0 else 1.0
-	box(Vector3(x+service_side*(width*0.5-0.53),height*0.5,front+0.028),Vector3(0.85,height-0.1,0.056),BLACK)
+	box(Vector3(x+service_side*(width*0.5-0.53),base+height*0.5,front+0.14),Vector3(0.85,height-0.1,0.28),BLACK)
+	# Strong corner piers and projecting floor plates break the flat mass.
+	for side in [-1,1]:
+		box(Vector3(x+float(side)*(width*0.5-0.18),base+height*0.5,front+0.10),Vector3(0.36,height,0.36),STEEL)
 	for level in range(levels):
-		var y: float = 1.6+float(level)*3.0
-		box(Vector3(x,y+1.02,front+0.035),Vector3(width-0.1,0.11,0.07),STEEL)
+		var y: float = base+1.6+float(level)*3.0
+		if level%2==0:
+			box(Vector3(x,y+1.05,front+0.08),Vector3(width-0.08,0.20,0.28),STEEL)
 		for col in range(columns):
 			var wx: float = x+(float(col)+0.5)*width/float(columns)-width*0.5
 			var lit: Color = BLACK
 			if (level+style)%4!=2:
 				lit = WARM if (level*3+col+style)%9<2 else (COOL if (level+col*2+style)%7==0 else BLACK)
-			box(Vector3(wx,y,front+0.05),Vector3(width/float(columns)-0.58,1.28,0.05),lit)
-			box(Vector3(wx,y,rear-0.035),Vector3(width/float(columns)-0.58,1.18,0.07),COOL if (level+col+style)%6==0 else BLACK)
+			world.city_window(Vector3(wx,y,front),0.0,width/float(columns)-0.36,1.38,lit)
+			world.city_window(Vector3(wx,y,rear),PI,width/float(columns)-0.40,1.28,COOL if (level+col+style)%6==0 else BLACK)
 		for side in [-1,1]:
-			var sx: float = x+float(side)*(width*0.5+0.035)
-			# Sparse strips preserve facade variation without excessive detail.
-			box(Vector3(sx,y,z-depth*0.23),Vector3(0.07,1.18,depth*0.29),WARM if (level+style+int(side))%7==0 else BLACK)
-			box(Vector3(sx,y,z+depth*0.23),Vector3(0.07,1.18,depth*0.29),COOL if (level+style)%5==0 else BLACK)
-	# The articulated roof annex below replaces the older plant volume.
-	box(Vector3(x,height+0.04,z),Vector3(width-0.10,0.08,depth-0.10),PANEL)
-	box(Vector3(x-service_side*width*0.35,height+0.9,z+depth*0.27),Vector3(0.12,1.8,0.12),STEEL)
-	box(Vector3(x-service_side*width*0.35,height+1.82,z+depth*0.27),Vector3(0.3,0.08,0.3),RED)
-	# Utility pipes stay near the outer edge rather than blocking the street.
+			var sx: float = x+float(side)*width*0.5
+			var yaw: float = float(side)*PI*0.5
+			world.city_window(Vector3(sx,y,z-depth*0.23),yaw,depth*0.29,1.28,WARM if (level+style+int(side))%7==0 else BLACK)
+			world.city_window(Vector3(sx,y,z+depth*0.23),yaw,depth*0.29,1.28,COOL if (level+style)%5==0 else BLACK)
+	box(Vector3(x,base+height+0.04,z),Vector3(width-0.10,0.08,depth-0.10),PANEL)
 	var px: float = x+service_side*(width*0.5-0.38)
-	box(Vector3(px,height*0.5,front+0.12),Vector3(0.13,height-0.2,0.13),RUST)
-	if style%2==0:
-		box(Vector3(x,1.22,front+0.05),Vector3(1.6,2.44,0.10),BLACK)
-		box(Vector3(x,2.65,front+0.28),Vector3(2.5,0.16,0.60),PANEL)
-	articulate_block(x,z,width,depth,height,style)
+	box(Vector3(px,base+height*0.5,front+0.24),Vector3(0.13,height-0.2,0.13),RUST)
 
 func urban_canyons() -> void:
 	# Break long sight lines with tall, offset parcels in the former gaps.
@@ -355,7 +386,7 @@ func urban_canyons() -> void:
 
 # Mixed-use blocks are not identical towers. Each type gets purpose-built
 # silhouettes, street fittings and climbable roof extensions.
-func articulate_block(x: float, z: float, w: float, d: float, h: float, style: int) -> void:
+func articulate_block(x: float, z: float, w: float, d: float, h: float, style: int, roof: bool = true) -> void:
 	var front: float = z+d*0.5
 	var side: float = -1.0 if style%2==0 else 1.0
 	if style==0:
@@ -397,8 +428,12 @@ func articulate_block(x: float, z: float, w: float, d: float, h: float, style: i
 			box(Vector3(x+(float(j)-1.0)*w*0.30,h*0.5,front+0.08),Vector3(0.16,h-0.10,0.16),STEEL)
 		for j in range(int(h/9.0)):
 			box(Vector3(x,4.5+float(j)*9.0,front+0.09),Vector3(w*0.87,0.52,0.18),DARK)
-	# Upper volumes stay within the original footprint: no street is narrowed
-	# at ground level. Low buildings remain low; landmark crowns are taller.
+	if roof:
+		roof_annex(x,z,w,d,h,style)
+
+func roof_annex(x: float, z: float, w: float, d: float, h: float, style: int) -> void:
+	var side: float = -1.0 if style%2==0 else 1.0
+	# Roof volumes remain inside their supporting footprint.
 	var annex_h: float = 2.2 if h<21.0 else (7.0 if h>=45.0 else 3.8)
 	var annex_w: float = w*(0.49 if style==1 else 0.38)
 	var annex_d: float = d*0.44

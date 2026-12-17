@@ -97,6 +97,7 @@ var city_surface_texture: Texture2D
 const CITY_SURFACE_SHADER = preload("res://city_surface.gdshader")
 var city_lighting: Node3D
 var decoration_batches: Dictionary = {}
+var window_frame_batches: Dictionary = {}
 var wall_id: int = 0
 var last_wall_id: int = 0
 var last_wall_normal := Vector3.ZERO
@@ -213,7 +214,7 @@ func city_material(color: Color) -> Material:
 		# Explicit palette roles rather than treating every dark color as concrete.
 		if hex == "151d2a":
 			kind = 2.0
-		elif hex in ["45556d","59646b","64798d","303d47","755446","596f85","303b48","34404e","52605b"]:
+		elif hex in ["45556d","59646b","64798d","303d47","755446","596f85","303b48","34404e","52605b","66717b"]:
 			kind = 1.0
 		elif hex in ["111827","151e29","192436"]:
 			kind = 3.0
@@ -278,16 +279,82 @@ func flush_city_decorations() -> void:
 			add_child(display)
 	decoration_batches.clear()
 
+# Cardinal wall-mounted fittings: local +Z faces out from the wall.
+func wall_piece(at: Vector3, facing: float, offset: Vector3, dimensions: Vector3, color: Color) -> void:
+	var rotated := Basis(Vector3.UP,facing)*offset
+	var size := dimensions
+	if absf(sin(facing))>0.5:
+		size = Vector3(dimensions.z,dimensions.y,dimensions.x)
+	block(at+rotated,size,color,false)
+
+func city_window(at: Vector3, facing: float, width: float, height: float, tint: Color) -> void:
+	# Glass is recessed behind projecting metal jambs, mullion and sill.
+	# The whole six-piece frame is one shared mesh instance.
+	wall_piece(at,facing,Vector3(0,0,0.032),Vector3(width*0.90,height*0.87,0.055),tint)
+	var cell := Vector2i(floori(at.x/16.0),floori(at.z/16.0))
+	if not window_frame_batches.has(cell):
+		window_frame_batches[cell] = []
+	var transforms: Array = window_frame_batches[cell]
+	transforms.append(Transform3D(Basis(Vector3.UP,facing).scaled_local(Vector3(width,height,1.0)),at))
+
+func window_frame_mesh() -> ArrayMesh:
+	var unit := BoxMesh.new()
+	unit.size = Vector3.ONE
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Normalized in the window plane; the Z depth stays constant in metres.
+	for side in [-1,1]:
+		surface.append_from(unit,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.075,1.0,0.14)),Vector3(float(side)*0.4625,0,0.075)))
+		surface.append_from(unit,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.85,0.075,0.14)),Vector3(0,float(side)*0.4625,0.075)))
+	surface.append_from(unit,0,Transform3D(Basis.IDENTITY.scaled(Vector3(0.040,0.85,0.09)),Vector3(0,0,0.085)))
+	surface.append_from(unit,0,Transform3D(Basis.IDENTITY.scaled(Vector3(1.08,0.075,0.23)),Vector3(0,-0.52,0.10)))
+	return surface.commit()
+
+func flush_window_frames() -> void:
+	var mesh := window_frame_mesh()
+	var frame_material := city_material(Color("#66717b"))
+	for cell in window_frame_batches:
+		var transforms: Array = window_frame_batches[cell]
+		var batch := MultiMesh.new()
+		batch.transform_format = MultiMesh.TRANSFORM_3D
+		batch.mesh = mesh
+		batch.instance_count = transforms.size()
+		for i in range(transforms.size()):
+			batch.set_instance_transform(i,transforms[i])
+		var display := MultiMeshInstance3D.new()
+		display.multimesh = batch
+		display.material_override = frame_material
+		display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Only nearby fine geometry is needed; dark panes remain at distance.
+		display.visibility_range_end = 65.0
+		display.visibility_range_end_margin = 6.0
+		add_child(display)
+	window_frame_batches.clear()
+
 func city_sign(at: Vector3, facing: float, words: String, color: Color, pixels: float = 0.015) -> void:
+	# The supplied position is near the facade; attach a shallow casing
+	# and mount the text just in front of its inset face.
+	var font := ThemeDB.fallback_font
+	var text_width: float = font.get_string_size(words,HORIZONTAL_ALIGNMENT_LEFT,-1,48).x*pixels
+	var w: float = maxf(0.8,text_width+0.28)
+	var height: float = 48.0*pixels+0.25
+	var frame := Color("#303d47")
+	var ink := Color("#111827")
+	wall_piece(at,facing,Vector3(0,0,-0.08),Vector3(w*0.82,height*0.74,0.22),frame)
+	wall_piece(at,facing,Vector3(0,0,0.035),Vector3(w,height,0.14),frame)
+	wall_piece(at,facing,Vector3(0,0,0.110),Vector3(w-0.13,height-0.12,0.025),ink)
+	for side in [-1,1]:
+		wall_piece(at,facing,Vector3(0,float(side)*(height*0.5-0.045),0.13),Vector3(w-0.12,0.035,0.035),color)
+		wall_piece(at,facing,Vector3(float(side)*(w*0.5-0.10),0,0.13),Vector3(0.045,height*0.66,0.035),frame)
 	var sign := Label3D.new()
 	sign.text = words
+	sign.font = font
 	sign.font_size = 48
 	sign.pixel_size = pixels
 	sign.modulate = color
-	sign.outline_size = 3
-	sign.outline_modulate = Color("#111827")
+	sign.outline_size = 0
 	sign.shaded = false
-	sign.position = at
+	sign.position = at+Basis(Vector3.UP,facing)*Vector3(0,0,0.132)
 	sign.rotation.y = facing
 	add_child(sign)
 
@@ -344,6 +411,7 @@ func build_world() -> void:
 	var expansion = preload("res://city_expansion.gd").new()
 	expansion.build(self)
 	flush_city_decorations()
+	flush_window_frames()
 
 func dress_city() -> void:
 	var ink := Color("#111827")
@@ -374,15 +442,11 @@ func dress_city() -> void:
 				block(Vector3(face+inward*0.010,y,z-2.1),Vector3(0.02,0.07,4.0),steel,false)
 				for k in range(3):
 					var wz: float = z-0.65-float(k)*1.28
-					block(Vector3(face+inward*0.013,y+0.56,wz),Vector3(0.025,1.12,0.95),ink,false)
 					var lit: Color = amber if (j+k+level)%7==0 else (blue if (j*2+k+level)%3==0 else dim_window)
-					block(Vector3(face+inward*0.025,y+0.56,wz),Vector3(0.022,0.91,0.77),lit,false)
+					city_window(Vector3(face,y+0.56,wz),inward*PI*0.5,0.95,1.12,lit)
 		# Long shop signs and vertical signal strips above the alley.
 		for j in range(2):
 			var z: float = 2.2-float(j)*11.0
-			block(Vector3(face+inward*0.018,1.85,z),Vector3(0.035,1.12,4.1),ink,false)
-			block(Vector3(face+inward*0.040,2.39,z),Vector3(0.025,0.065,4.0),tint,false)
-			block(Vector3(face+inward*0.040,1.31,z),Vector3(0.025,0.065,4.0),tint,false)
 			var words: String = ("KAIRO // 24H" if j == 0 else "NIGHT MARKET") if side == -1 else ("CHROME WORKS" if j == 0 else "DATA EXCHANGE")
 			city_sign(Vector3(face+inward*0.070,1.85,z),inward*PI*0.5,words,tint,0.010)
 		# Thin rooftop markings; nothing changes traversal collision.
@@ -400,9 +464,8 @@ func dress_city() -> void:
 			var y: float = 1.15+float(level)*2.7
 			for column in range(4):
 				var wx: float = x-width*0.5+width*(float(column)+0.5)/4.0
-				block(Vector3(wx,y,z+0.012),Vector3(width/4.0-0.22,1.35,0.024),ink,false)
 				var lit: Color = blue if (level+column)%3==0 else (amber if (level*2+column)%7==0 else dim_window)
-				block(Vector3(wx,y,z+0.025),Vector3(width/4.0-0.42,1.13,0.022),lit,false)
+				city_window(Vector3(wx,y,z),0.0,width/4.0-0.22,1.35,lit)
 			block(Vector3(x,y+0.83,z+0.036),Vector3(width-0.12,0.055,0.023),steel,false)
 		block(Vector3(x,height-0.34,z+0.045),Vector3(width-0.2,0.18,0.035),pink if height>10.0 else cyan,false)
 	city_sign(Vector3(0,4.62,-17.43),0.0,"SECTOR 07",cyan,0.013)
@@ -422,7 +485,7 @@ func dress_city() -> void:
 			for k in range(cols):
 				var wx: float = x-1.95+float(k)*1.32 if i%2==0 else x-1.35+float(k)*1.14
 				var lit: Color = amber if (i+level+k)%9==0 else (blue if (level+k*2+i)%5==0 else dim_window)
-				block(Vector3(wx,y,-22.974),Vector3(0.86,1.42,0.024),lit,false)
+				city_window(Vector3(wx,y,-23.0),0.0,1.0,1.42,lit)
 			block(Vector3(x,y+1.0,-22.965),Vector3(6.8,0.08,0.022),steel,false)
 		# Large, restrained service signage, rather than neon on every roof.
 		if i%3==1:

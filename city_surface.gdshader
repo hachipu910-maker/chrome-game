@@ -52,5 +52,7 @@ void fragment() {
 	ALBEDO = result * (1.0-glow_strength*0.6);
 	ROUGHNESS = mix(0.94,0.65,metal_surface);
 	SPECULAR = mix(0.12,0.26,metal_surface);
-	EMISSION = result * 0.12 + base_color.rgb * glow_strength * 0.83;
+	// Subtle emission increase only for the dedicated saturated neon palette.
+	float neon_boost = mix(0.83,1.18,step(0.95,glow_strength));
+	EMISSION = result * 0.12 + base_color.rgb * glow_strength * neon_boost;
 }
