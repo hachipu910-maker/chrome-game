@@ -52,6 +52,8 @@ var air_jump_climb_ready: bool = false
 var step_end := Vector3.ZERO
 var step_forward := Vector3.ZERO
 var mantle_elapsed: float = 0.0
+var mantle_look_start: float = 0.0
+var mantle_look_assist: bool = false
 var mantle_progress: float:
 	get:
 		return clampf(mantle_elapsed/MANTLE_DURATION,0.0,1.0)
@@ -181,6 +183,7 @@ func look(relative: Vector2) -> void:
 	# Any intentional camera input takes priority over entry assistance.
 	if relative.length_squared() > 0.0:
 		climb_look_elapsed = CLIMB_LOOK_TIME
+		mantle_look_assist = false
 	body.rotate_y(-relative.x*0.0036)
 	head.rotation.x = clampf(head.rotation.x-relative.y*0.0036,-1.43,1.43)
 
@@ -195,6 +198,8 @@ func reset() -> void:
 	climb_look_elapsed = CLIMB_LOOK_TIME
 	climb_look_start = 0.0
 	climb_look_target = 0.0
+	mantle_look_start = 0.0
+	mantle_look_assist = false
 	camera.rotation = Vector3.ZERO
 	camera.position = Vector3.ZERO
 	camera.fov = 82.0
@@ -296,6 +301,7 @@ func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vect
 func clear_wall() -> void:
 	state = MoveState.FREE
 	climb_look_elapsed = CLIMB_LOOK_TIME
+	mantle_look_assist = false
 
 func try_auto_step(direction: Vector3, dt: float) -> bool:
 	# Grounded movement only. The first ray rejects unobstructed travel.
@@ -444,6 +450,8 @@ func try_mantle() -> bool:
 		mantle_lift = lifted
 		mantle_end = target
 		mantle_elapsed = 0.0
+		mantle_look_start = head.rotation.x
+		mantle_look_assist = true
 		state = MoveState.MANTLE
 		climb_look_elapsed = CLIMB_LOOK_TIME
 		body.velocity = Vector3.ZERO
@@ -516,6 +524,10 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 		body.velocity = Vector3.ZERO
 		jump_buffer = 0.0
 		return
+	# Return the view to level over the existing mantle, without changing yaw.
+	# Manual look input cancels the assist immediately.
+	if mantle_look_assist:
+		head.rotation.x = lerpf(mantle_look_start,0.0,smooth_step(t))
 	camera.rotation.x = -sin(t*PI)*0.13
 	camera.position.y = -sin(t*PI)*0.10
 	camera.rotation.z = lerpf(camera.rotation.z,0.0,1.0-exp(-10.0*dt))
@@ -530,6 +542,9 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 		air_jump_climb_ready = false
 		jump_buffer = 0.0
 		kick_lock = 0.0
+		if mantle_look_assist:
+			head.rotation.x = 0.0
+		mantle_look_assist = false
 		camera.rotation.x = 0.0
 		camera.rotation.z = 0.0
 		camera.position.y = 0.0
