@@ -98,6 +98,9 @@ const CITY_SURFACE_SHADER = preload("res://city_surface.gdshader")
 var city_lighting: Node3D
 var decoration_batches: Dictionary = {}
 var window_frame_batches: Dictionary = {}
+var pipe_batches: Dictionary = {}
+var ground_obstacles: Array[Rect2] = []
+const CITY_ROADS = preload("res://city_roads.gd")
 var sign_materials: Dictionary = {}
 const CITY_ART = preload("res://city_art.gd")
 var wall_id: int = 0
@@ -173,8 +176,8 @@ func setup_city_atmosphere() -> void:
 	sky_environment.sky = sky
 	sky_environment.background_mode = Environment.BG_SKY
 	sky_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	sky_environment.ambient_light_color = Color("#d1c6d7")
-	sky_environment.ambient_light_energy = 0.82
+	sky_environment.ambient_light_color = Color("#b8bfdc")
+	sky_environment.ambient_light_energy = 0.74
 	sky_environment.fog_enabled = true
 	sky_environment.fog_light_color = Color("#343040")
 	sky_environment.fog_density = 0.0075
@@ -220,9 +223,9 @@ func city_material(color: Color) -> Material:
 		var glow: float = 0.0
 		var hex: String = color.to_html(false)
 		# Explicit palette roles rather than treating every dark color as concrete.
-		if hex in ["151d2a","303139","292a30","3c383c","45434a"]:
+		if hex in ["151d2a","303139","292a30","3c383c","45434a","202832","2d323b"]:
 			kind = 2.0
-		elif hex in ["45556d","59646b","64798d","303d47","755446","596f85","303b48","34404e","52605b","66717b"]:
+		elif hex in ["45556d","59646b","64798d","303d47","755446","596f85","303b48","34404e","52605b","66717b","925f48","718994","52616d"]:
 			kind = 1.0
 		elif hex in ["4d4d46","66635b","57534c","74675c","53534f","615a55"]:
 			kind = 4.0
@@ -230,7 +233,7 @@ func city_material(color: Color) -> Material:
 			kind = 5.0
 		elif hex in ["111827","151e29","192436"]:
 			kind = 3.0
-		elif hex in ["31dacd","ed498b","36c6bb","f5d7a3","a3d4e9","eaa68a","b991ec","e6b45e"]:
+		elif hex in ["31dacd","ed498b","36c6bb","f5d7a3","a3d4e9","eaa68a","b991ec","e6b45e","48b8f3","e856ac"]:
 			kind = 3.0
 			glow = 1.0
 		elif hex in ["eab66c","4d7698","c6a268","567d99","c05d69"]:
@@ -253,6 +256,9 @@ func block(at: Vector3, dimensions: Vector3, color: Color, solid: bool = true) -
 		var transforms: Array = palette[color]
 		transforms.append(Transform3D(Basis.IDENTITY.scaled(dimensions),at))
 		return
+	# Record actual ground-level obstacles for the street network.
+	if dimensions.x < 130.0 and dimensions.z < 130.0 and at.y-dimensions.y*0.5 <= 0.06 and at.y+dimensions.y*0.5 > 0.10:
+		ground_obstacles.append(Rect2(Vector2(at.x-dimensions.x*0.5,at.z-dimensions.z*0.5),Vector2(dimensions.x,dimensions.z)))
 	var mesh := BoxMesh.new()
 	mesh.size = dimensions
 	mesh.material = city_material(color)
@@ -343,6 +349,90 @@ func flush_window_frames() -> void:
 		add_child(display)
 	window_frame_batches.clear()
 
+# Shared faceted cylinders keep the low-poly silhouette without box-only art.
+func city_pipe(a: Vector3, b: Vector3, radius: float, color: Color) -> void:
+	var delta := b-a
+	if delta.length_squared()<0.0001:
+		return
+	var at := (a+b)*0.5
+	var cell := Vector2i(floori(at.x/24.0),floori(at.z/24.0))
+	if not pipe_batches.has(cell):
+		pipe_batches[cell] = {}
+	var palette: Dictionary = pipe_batches[cell]
+	if not palette.has(color):
+		palette[color] = []
+	var transforms: Array = palette[color]
+	var rotation := Basis(Quaternion(Vector3.UP,delta.normalized()))
+	transforms.append(Transform3D(rotation.scaled_local(Vector3(radius*2.0,delta.length(),radius*2.0)),at))
+
+func flush_city_pipes() -> void:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = 0.5
+	mesh.bottom_radius = 0.5
+	mesh.height = 1.0
+	mesh.radial_segments = 10
+	mesh.rings = 1
+	for cell in pipe_batches:
+		var palette: Dictionary = pipe_batches[cell]
+		for color in palette:
+			var transforms: Array = palette[color]
+			var batch := MultiMesh.new()
+			batch.transform_format = MultiMesh.TRANSFORM_3D
+			batch.mesh = mesh
+			batch.instance_count = transforms.size()
+			for i in range(transforms.size()):
+				batch.set_instance_transform(i,transforms[i])
+			var display := MultiMeshInstance3D.new()
+			display.multimesh = batch
+			display.material_override = city_material(color)
+			display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(display)
+	pipe_batches.clear()
+
+func city_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3) -> void:
+	# Godot uses clockwise front faces.
+	surface.set_normal(n)
+	surface.add_vertex(a)
+	surface.set_normal(n)
+	surface.add_vertex(c if (b-a).cross(c-a).dot(n)>0.0 else b)
+	surface.set_normal(n)
+	surface.add_vertex(b if (b-a).cross(c-a).dot(n)>0.0 else c)
+
+func chamfered_building(at: Vector3, size: Vector3, cut: float, color: Color) -> void:
+	var x: float = size.x*0.5
+	var z: float = size.z*0.5
+	var y: float = size.y*0.5
+	var c: float = minf(cut,minf(x,z)*0.35)
+	var outline: Array[Vector2] = [Vector2(-x+c,-z),Vector2(x-c,-z),Vector2(x,-z+c),Vector2(x,z-c),Vector2(x-c,z),Vector2(-x+c,z),Vector2(-x,z-c),Vector2(-x,-z+c)]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(8):
+		var a2: Vector2 = outline[i]
+		var b2: Vector2 = outline[(i+1)%8]
+		var a := Vector3(a2.x,-y,a2.y)
+		var b := Vector3(b2.x,-y,b2.y)
+		var aa := a+Vector3.UP*size.y
+		var bb := b+Vector3.UP*size.y
+		var n := Vector3(b2.y-a2.y,0,a2.x-b2.x).normalized()
+		city_triangle(surface,a,b,bb,n)
+		city_triangle(surface,a,bb,aa,n)
+		city_triangle(surface,Vector3(0,y,0),aa,bb,Vector3.UP)
+		city_triangle(surface,Vector3(0,-y,0),a,b,Vector3.DOWN)
+	var mesh := surface.commit()
+	mesh.surface_set_material(0,city_material(color))
+	var obstacle := StaticBody3D.new()
+	add_child(obstacle)
+	obstacle.position = at
+	var display := MeshInstance3D.new()
+	display.mesh = mesh
+	obstacle.add_child(display)
+	var collider := CollisionShape3D.new()
+	collider.shape = mesh.create_convex_shape()
+	obstacle.add_child(collider)
+	# Conservative rectangular road clearance; the actual collider is octagonal.
+	if at.y-y<=0.06:
+		ground_obstacles.append(Rect2(Vector2(at.x-x,at.z-z),Vector2(size.x,size.z)))
+
 func city_sign(at: Vector3, facing: float, words: String, color: Color, pixels: float = 0.015) -> void:
 	# Replace every floating world label with a single printed texture on
 	# a real panel. Lettering, icon, border and wear are inseparable.
@@ -424,9 +514,11 @@ func build_world() -> void:
 	dress_city()
 	var expansion = preload("res://city_expansion.gd").new()
 	expansion.build(self)
+	CITY_ROADS.build(self,ground_obstacles)
 	CITY_ART.street_core(self)
 	flush_city_decorations()
 	flush_window_frames()
+	flush_city_pipes()
 
 func dress_city() -> void:
 	var ink := Color("#111827")

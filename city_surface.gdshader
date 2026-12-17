@@ -15,24 +15,23 @@ void vertex() {
 
 void fragment() {
 	vec3 n = normalize(city_normal);
-	vec3 a = abs(n);
-	// Each box face uses the same real-world texel density, including MultiMesh.
-	vec2 uv = city_pos.xy;
-	if (a.y > a.x && a.y > a.z) {
-		uv = city_pos.xz;
-	} else if (a.x > a.z) {
-		uv = city_pos.zy;
-	}
-	float tex_scale = 0.55;
+	// Triplanar world-space material mapping. Smooth weights prevent the
+	// abrupt changes at bevels and curved pipe faces of the old projection.
+	float tex_scale = 0.36;
 	if (surface_kind > 1.5 && surface_kind < 2.5) {
-		tex_scale = 0.75;
+		tex_scale = 0.82;
 	}
-	vec3 texel = texture(surface_map, uv * tex_scale).rgb;
-	float pattern = 0.83 + texel.r * 0.24;
+	vec3 p = city_pos * tex_scale;
+	vec3 weights = pow(abs(n),vec3(5.0));
+	weights /= max(weights.x+weights.y+weights.z,0.0001);
+	vec3 texel = texture(surface_map,p.zy).rgb * weights.x
+		+ texture(surface_map,p.xz).rgb * weights.y
+		+ texture(surface_map,p.xy).rgb * weights.z;
+	float pattern = 0.76 + texel.r * 0.37;
 	if (surface_kind > 0.5 && surface_kind < 1.5) {
 		pattern = 0.86 + texel.g * 0.20;
 	} else if (surface_kind > 1.5 && surface_kind < 2.5) {
-		pattern = 0.62 + texel.b * 0.66;
+		pattern = 0.60 + texel.b * 0.69;
 	} else if (surface_kind > 4.5) {
 		pattern = 0.86 + texel.b * 0.22;
 	} else if (surface_kind > 3.5) {

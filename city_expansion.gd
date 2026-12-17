@@ -126,6 +126,7 @@ func build(target) -> void:
 	urban_canyons()
 	vertical_links()
 	street_details()
+	central_round_details()
 	# Ground markings at the edge indicate the district limit.
 	for side in [-1,1]:
 		road_line(float(side)*64.5,0,0.18,128,WARM)
@@ -297,6 +298,7 @@ func compact_block(x: float, z: float, width: float, depth: float, height: float
 		box(Vector3(x,lower+0.05,z+depth*0.5-0.12),Vector3(width,0.10,0.24),STEEL)
 	articulate_block(x,z,width,depth,lower,style,false)
 	street_front(x,z,width,depth,style)
+	curved_services(x,z,width,depth,style)
 	roof_annex(top_x,top_z,top_w,top_d,height,style)
 	# Vary signs and light placement rather than outlining every tower.
 	var front: float = z+depth*0.5
@@ -325,39 +327,48 @@ func compact_tier(x: float, z: float, width: float, depth: float, base: float, h
 		shell = Color("#897e64")
 	elif style==3 and key%3==2:
 		shell = Color("#5a647c")
-	box(Vector3(x,base+height*0.5,z),Vector3(width,height,depth),shell,true)
+	var bevel: float = minf(0.68,minf(width,depth)*0.12) if style==3 or base>0.0 else 0.0
+	if bevel>0.0:
+		world.chamfered_building(Vector3(x,base+height*0.5,z),Vector3(width,height,depth),bevel,shell)
+	else:
+		box(Vector3(x,base+height*0.5,z),Vector3(width,height,depth),shell,true)
 	var front: float = z+depth*0.5
 	var rear: float = z-depth*0.5
 	var levels: int = int(height/3.0)
-	var columns: int = maxi(2,int(width/2.4))
+	var facade_width: float = width-2.0*bevel
+	var columns: int = maxi(2,int(facade_width/2.4))
 	var service_side: float = -1.0 if style%2==0 else 1.0
 	box(Vector3(x+service_side*(width*0.5-0.53),base+height*0.5,front+0.14),Vector3(0.85,height-0.1,0.28),BLACK)
 	# Strong corner piers and projecting floor plates break the flat mass.
 	for side in [-1,1]:
-		box(Vector3(x+float(side)*(width*0.5-0.18),base+height*0.5,front+0.10),Vector3(0.36,height,0.36),STEEL)
+		box(Vector3(x+float(side)*(width*0.5-0.18-bevel),base+height*0.5,front+0.10),Vector3(0.36,height,0.36),STEEL)
 	for level in range(levels):
 		var y: float = base+1.6+float(level)*3.0
 		if level%2==0:
-			box(Vector3(x,y+1.05,front+0.08),Vector3(width-0.08,0.20,0.28),STEEL)
-			box(Vector3(x,y+0.90,front+0.018),Vector3(width-0.14,0.075,0.035),Color("#34353a"))
+			box(Vector3(x,y+1.05,front+0.08),Vector3(facade_width-0.08,0.20,0.28),STEEL)
+			box(Vector3(x,y+0.90,front+0.018),Vector3(facade_width-0.14,0.075,0.035),Color("#34353a"))
 		for col in range(columns):
-			var wx: float = x+(float(col)+0.5)*width/float(columns)-width*0.5
+			var wx: float = x+(float(col)+0.5)*facade_width/float(columns)-facade_width*0.5
 			var lit: Color = BLACK
 			if (level+style)%4!=2:
 				lit = WARM if (level*3+col+style)%9<2 else (COOL if (level+col*2+style)%7==0 else BLACK)
 			if (level+col+style)%5==0:
 				# Runoff belongs below a sill, not spread across a random wall.
 				box(Vector3(wx-0.12,y-0.92,front+0.009),Vector3(0.14,0.52,0.018),Color("#53534f"))
-			world.city_window(Vector3(wx,y,front),0.0,width/float(columns)-0.36,1.38,lit)
-			world.city_window(Vector3(wx,y,rear),PI,width/float(columns)-0.40,1.28,COOL if (level+col+style)%6==0 else BLACK)
+			world.city_window(Vector3(wx,y,front),0.0,facade_width/float(columns)-0.36,1.38,lit)
+			world.city_window(Vector3(wx,y,rear),PI,facade_width/float(columns)-0.40,1.28,COOL if (level+col+style)%6==0 else BLACK)
 		for side in [-1,1]:
 			var sx: float = x+float(side)*width*0.5
 			var yaw: float = float(side)*PI*0.5
 			world.city_window(Vector3(sx,y,z-depth*0.23),yaw,depth*0.29,1.28,WARM if (level+style+int(side))%7==0 else BLACK)
 			world.city_window(Vector3(sx,y,z+depth*0.23),yaw,depth*0.29,1.28,COOL if (level+style)%5==0 else BLACK)
-	box(Vector3(x,base+height+0.04,z),Vector3(width-0.10,0.08,depth-0.10),PANEL)
-	var px: float = x+service_side*(width*0.5-0.38)
-	box(Vector3(px,base+height*0.5,front+0.24),Vector3(0.13,height-0.2,0.13),RUST)
+	if bevel==0.0:
+		box(Vector3(x,base+height+0.04,z),Vector3(width-0.10,0.08,depth-0.10),PANEL)
+	var px: float = x+service_side*(width*0.5-0.38-bevel)
+	world.city_pipe(Vector3(px,base+0.12,front+0.19),Vector3(px,base+height-0.15,front+0.19),0.085,RUST)
+	# Vertical luminous service strips are attached to the wall itself.
+	if style==3 and key%2==0:
+		box(Vector3(x,base+height*0.58,front+0.17),Vector3(0.11,height*0.56,0.10),Color("#48b8f3"))
 
 func urban_canyons() -> void:
 	# Break long sight lines with tall, offset parcels in the former gaps.
@@ -542,3 +553,49 @@ func street_front(x: float, z: float, w: float, d: float, style: int) -> void:
 	if key%5==0:
 		# Small printed service placards, not floating 3D text.
 		sign_at(Vector3(x+w*0.20,1.72,front+0.055),0.0,"NO ENTRY" if style==1 else "UNIT "+str(key%90+10),Color("#e6b45e"),0.0034)
+
+func curved_services(x: float, z: float, w: float, d: float, style: int) -> void:
+	var front: float = z+d*0.5
+	var key: int = absi(roundi(x*13.0+z*7.0))
+	# Low-poly round ducts, elbow sections, flange collars and service tanks.
+	if key%3==0:
+		var px: float = x-w*0.28
+		var a := Vector3(px,3.8,front+0.23)
+		var b := Vector3(px,4.45,front+0.23)
+		var c := Vector3(px+0.22,4.67,front+0.23)
+		var dd := Vector3(px+w*0.39,4.67,front+0.23)
+		world.city_pipe(a,b,0.16,STEEL)
+		world.city_pipe(b,c,0.16,STEEL)
+		world.city_pipe(c,dd,0.16,STEEL)
+		world.city_pipe(b-Vector3.UP*0.10,b+Vector3.UP*0.10,0.21,Color("#52616d"))
+		world.city_pipe(dd-Vector3.RIGHT*0.12,dd+Vector3.RIGHT*0.02,0.21,Color("#52616d"))
+	if style==0:
+		# Arched/rounded horizontal canopy edge, instead of a square fascia.
+		var tint := Color("#e856ac") if key%2==0 else Color("#31dacd")
+		world.city_pipe(Vector3(x-w*0.36,2.79,front+0.46),Vector3(x+w*0.36,2.79,front+0.46),0.12,DARK)
+		world.city_pipe(Vector3(x-w*0.34,2.76,front+0.56),Vector3(x+w*0.34,2.76,front+0.56),0.035,tint)
+		if key%2==0:
+			world.city_lighting.register_fixture(Vector3(x,2.55,front+0.54),Vector3(0,-0.75,0.65),tint,9.0)
+	elif style==1 and key%2==0:
+		var px: float = x+w*0.25
+		world.city_pipe(Vector3(px,0.18,front+0.40),Vector3(px,2.40,front+0.40),0.29,RUST)
+		world.city_pipe(Vector3(px,0.23,front+0.40),Vector3(px,0.40,front+0.40),0.34,STEEL)
+		world.city_pipe(Vector3(px,2.20,front+0.40),Vector3(px,2.37,front+0.40),0.34,STEEL)
+
+func central_round_details() -> void:
+	for side in [-1,1]:
+		var x: float = float(side)*2.51
+		for zz in [5.2,-4.4,-13.2]:
+			var z: float = float(zz)
+			world.city_pipe(Vector3(x,2.8,z),Vector3(x,4.9,z),0.095,RUST)
+			world.city_pipe(Vector3(x,4.9,z),Vector3(x,5.12,z-0.25),0.095,RUST)
+			world.city_pipe(Vector3(x,5.12,z-0.25),Vector3(x,5.12,z-1.6),0.095,RUST)
+			world.city_pipe(Vector3(x,3.7,z),Vector3(x,3.85,z),0.14,STEEL)
+		var tint := Color("#48b8f3") if side==-1 else Color("#e856ac")
+		world.city_pipe(Vector3(x,2.42,3.6),Vector3(x,2.42,0.7),0.045,tint)
+		world.city_pipe(Vector3(x,2.42,-10.8),Vector3(x,2.42,-7.9),0.045,tint)
+		world.city_lighting.register_fixture(Vector3(x,2.38,2.1),Vector3(-float(side),-0.7,0),tint,9.0)
+	# A pair of large roof exhaust stacks, curved instead of box-shaped.
+	for at in [Vector3(-4.7,8.0,-1.7),Vector3(4.4,8.0,4.9)]:
+		world.city_pipe(at,at+Vector3.UP*2.2,0.34,Color("#718994"))
+		world.city_pipe(at+Vector3.UP*1.96,at+Vector3.UP*2.16,0.46,DARK)
