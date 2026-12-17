@@ -7,6 +7,13 @@ var jump_id: int = -1
 var origin := Vector2.ZERO
 var last_touch: int = -10000
 const MOUSE: int = -2
+var last_size := Vector2.ZERO
+var last_pad := Vector2.ZERO
+var last_axis := Vector2(2,2)
+var last_mode: String = ""
+var last_speed: int = -1
+var last_air_jump: bool = false
+var last_sprint: bool = false
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -89,8 +96,41 @@ func _input(event: InputEvent) -> void:
 		elif event is InputEventMouseMotion:
 			drag(MOUSE,event.position,event.relative)
 
+func motion_label() -> String:
+	if game.get("mantle_active"):
+		return "MANTLE"
+	if game.get("mantle_lock"):
+		return "RELEASE STICK"
+	if game.get("wall_climb"):
+		return "WALL CLIMB"
+	if game.get("wall_run"):
+		return "WALL RUN"
+	if float(game.get("kick_lock")) > 0.0:
+		return "WALL KICK"
+	return "AUTO DASH" if game.get("sprint") else "WALK"
+
 func _process(_dt: float) -> void:
-	queue_redraw()
+	if not is_instance_valid(game):
+		return
+	var player: CharacterBody3D = game.get("body")
+	if not is_instance_valid(player):
+		return
+	var size_now := area()
+	var pad_now := origin if move_id != -1 else pad()
+	var axis_now: Vector2 = game.get("stick")
+	var mode_now := motion_label()
+	var speed_now := roundi(Vector2(player.velocity.x,player.velocity.z).length()*10.0)
+	var air_now: bool = game.get("air_jump_ready")
+	var sprint_now: bool = game.get("sprint")
+	if size_now != last_size or pad_now != last_pad or axis_now != last_axis or mode_now != last_mode or speed_now != last_speed or air_now != last_air_jump or sprint_now != last_sprint:
+		last_size = size_now
+		last_pad = pad_now
+		last_axis = axis_now
+		last_mode = mode_now
+		last_speed = speed_now
+		last_air_jump = air_now
+		last_sprint = sprint_now
+		queue_redraw()
 
 func label_at(p: Vector2,value: String,points: int,color: Color = Color.WHITE) -> void:
 	var font := ThemeDB.fallback_font
@@ -106,7 +146,6 @@ func _draw() -> void:
 	var p := origin if move_id!=-1 else pad()
 	var v: Vector2 = game.get("stick")
 	var sprint: bool = game.get("sprint")
-	var wall: bool = game.get("wall_run")
 	draw_circle(p,59*s,Color(0.04,0.08,0.13,0.6))
 	draw_arc(p,59*s,0,TAU,48,tint if sprint else ink,2*s,true)
 	draw_circle(p+v*42*s,23*s,Color(0.7,0.9,1,0.6))
@@ -118,10 +157,10 @@ func _draw() -> void:
 	var center := area()*0.5
 	draw_line(center-Vector2(6,0)*s,center+Vector2(6,0)*s,ink,1.5*s)
 	draw_line(center-Vector2(0,6)*s,center+Vector2(0,6)*s,ink,1.5*s)
-	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.5",20,tint)
-	var climb: bool = game.get("wall_climb")
-	var kick: float = game.get("kick_lock")
-	var mode: String = "WALL CLIMB" if climb else ("WALL RUN" if wall else ("WALL KICK" if kick > 0.0 else ("AUTO DASH" if sprint else "WALK")))
+	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.6",20,tint)
+	var mode := motion_label()
+	var air_ready: bool = game.get("air_jump_ready")
+	label_at(Vector2(35,75)*s,"AIR JUMP READY" if air_ready else "AIR JUMP USED",13,tint if air_ready else ink)
 	var player: CharacterBody3D = game.get("body")
 	if is_instance_valid(player):
 		label_at(Vector2(35,55)*s,"%s   %.1f m/s" % [mode,Vector2(player.velocity.x,player.velocity.z).length()],15,ink)
