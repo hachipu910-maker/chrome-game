@@ -3,7 +3,7 @@ extends Control
 var game: Node3D
 var move_id: int = -1
 var look_id: int = -1
-var jump_id: int = -1
+var jump_touches: Dictionary = {}
 var slide_id: int = -1
 var last_slide_queued: bool = false
 var origin := Vector2.ZERO
@@ -45,9 +45,10 @@ func set_axis(p: Vector2) -> void:
 func down(id: int,p: Vector2) -> void:
 	if p.distance_to(reset_pos()) < 36.0*ui_scale():
 		game.call("reset")
-	elif p.distance_to(jump_pos()) < 65.0*ui_scale() and jump_id == -1:
-		jump_id = id
-		game.call("jump")
+	elif p.distance_to(jump_pos()) < 65.0*ui_scale():
+		if not jump_touches.has(id):
+			jump_touches[id] = true
+			game.call("jump")
 	elif p.distance_to(slide_pos()) < 50.0*ui_scale() and slide_id == -1:
 		slide_id = id
 		game.call("slide")
@@ -64,8 +65,7 @@ func up(id: int) -> void:
 		game.set("stick",Vector2.ZERO)
 	if id == look_id:
 		look_id = -1
-	if id == jump_id:
-		jump_id = -1
+	jump_touches.erase(id)
 	if id == slide_id:
 		slide_id = -1
 
@@ -79,21 +79,24 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
 		move_id = -1
 		look_id = -1
-		jump_id = -1
+		jump_touches.clear()
 		slide_id = -1
 		if is_instance_valid(game):
 			game.set("stick",Vector2.ZERO)
 			game.call("cancel_slide_input")
+			game.call("cancel_jump_input")
 
 func _input(event: InputEvent) -> void:
 	if not is_instance_valid(game):
 		return
 	if event is InputEventScreenTouch or event is InputEventScreenDrag:
-		if move_id == MOUSE or look_id == MOUSE or jump_id == MOUSE or slide_id == MOUSE:
+		if move_id == MOUSE or look_id == MOUSE or jump_touches.has(MOUSE) or slide_id == MOUSE:
 			up(MOUSE)
 		last_touch = Time.get_ticks_msec()
 		if event is InputEventScreenTouch:
-			if event.pressed:
+			if event.pressed and not event.canceled:
+				# A new press can reuse a previously canceled touch index.
+				up(event.index)
 				down(event.index,event.position)
 			else:
 				up(event.index)
@@ -177,7 +180,7 @@ func _draw() -> void:
 	var center := area()*0.5
 	draw_line(center-Vector2(6,0)*s,center+Vector2(6,0)*s,ink,1.5*s)
 	draw_line(center-Vector2(0,6)*s,center+Vector2(0,6)*s,ink,1.5*s)
-	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.29",20,tint)
+	label_at(Vector2(35,32)*s,"NEON / PARKOUR LAB 0.30",20,tint)
 	var mode := motion_label()
 	var air_ready: bool = game.get("air_jump_ready")
 	label_at(Vector2(35,75)*s,"AIR JUMP READY" if air_ready else "AIR JUMP USED",13,tint if air_ready else ink)

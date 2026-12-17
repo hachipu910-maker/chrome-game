@@ -3,6 +3,7 @@ extends Node3D
 const WALK: float = 5.0
 const DASH: float = 10.5
 const JUMP: float = 8.7
+const JUMP_BUFFER_TIME: float = 0.22
 const GRAVITY: float = 20.0
 const WALL_LIMIT: float = 1.4
 const CLIMB_SPEED: float = 5.8
@@ -60,6 +61,7 @@ var camera: Camera3D
 var hud: Control
 var stick := Vector2.ZERO
 var jump_buffer: float = 0.0
+var jump_followup: float = 0.0
 var coyote: float = 0.0
 var sprint: bool = false
 var state: MoveState = MoveState.FREE
@@ -380,7 +382,24 @@ func look(relative: Vector2, horizontal_fraction: float) -> void:
 	head.rotation.x = clampf(head.rotation.x-relative.y*0.0036,-1.43,1.43)
 
 func jump() -> void:
-	jump_buffer = 0.15
+	# Preserve a second distinct tap even if both arrive before physics.
+	if jump_buffer > 0.0:
+		jump_followup = JUMP_BUFFER_TIME
+	else:
+		jump_buffer = JUMP_BUFFER_TIME
+
+func promote_jump_input(dt: float) -> void:
+	# At most one launch per physics tick. A rapid follow-up is promoted
+	# on the next tick, after the first move has updated floor contact.
+	if jump_buffer <= 0.0 and jump_followup > 0.0:
+		jump_buffer = jump_followup
+		jump_followup = 0.0
+	else:
+		jump_followup = maxf(0.0,jump_followup-dt)
+
+func cancel_jump_input() -> void:
+	jump_buffer = 0.0
+	jump_followup = 0.0
 
 func slide() -> void:
 	if not slide_active:
@@ -512,7 +531,7 @@ func reset() -> void:
 	camera.rotation = Vector3.ZERO
 	camera.position = Vector3.ZERO
 	camera.fov = 82.0
-	jump_buffer = 0.0
+	cancel_jump_input()
 	coyote = 0.0
 	state = MoveState.FREE
 	wall_id = 0
@@ -766,7 +785,6 @@ func try_mantle() -> bool:
 		state = MoveState.MANTLE
 		climb_look_elapsed = CLIMB_LOOK_TIME
 		body.velocity = Vector3.ZERO
-		jump_buffer = 0.0
 		coyote = 0.0
 		return true
 	return false
@@ -833,7 +851,6 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 		# A blocked path is never forced through collision geometry.
 		clear_wall()
 		body.velocity = Vector3.ZERO
-		jump_buffer = 0.0
 		return
 	# Return the view to level over the existing mantle, without changing yaw.
 	# Manual look input cancels the assist immediately.
@@ -851,7 +868,6 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 		body.velocity = Vector3.ZERO
 		air_jump_ready = body.is_on_floor()
 		air_jump_climb_ready = false
-		jump_buffer = 0.0
 		kick_lock = 0.0
 		if mantle_look_assist:
 			head.rotation.x = 0.0
@@ -921,6 +937,7 @@ func _physics_process(dt: float) -> void:
 	if body.position.y < -10.0:
 		reset()
 		return
+	promote_jump_input(dt)
 	var axis := stick
 	var keys := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
 	var keyboard := keys.length_squared() > 0.0
@@ -939,7 +956,9 @@ func _physics_process(dt: float) -> void:
 			else:
 				ground_slide_press = true
 	if mantle_active:
-		jump_buffer = 0.0
+		# Keep recent jump taps through the end of the mantle instead of
+		# clearing them every tick. Old taps still expire normally.
+		jump_buffer = maxf(0.0,jump_buffer-dt)
 		advance_mantle(dt,axis,wants_sprint)
 		return
 	sprint = wants_sprint
@@ -984,9 +1003,10 @@ func _physics_process(dt: float) -> void:
 	elif not wall_run and not (jump_buffer > 0.0 and air_jump_ready):
 		# Process a requested second jump before automatic wall attachment.
 		try_front_climb(axis,direction)
-	if wall_run:
+	if wall_run and jump_buffer <= 0.0:
 		update_wall(axis,direction,dt)
 		if mantle_active:
+			jump_buffer = maxf(0.0,jump_buffer-dt)
 			advance_mantle(dt,axis,wants_sprint)
 			return
 	var launched: bool = ground_jump
