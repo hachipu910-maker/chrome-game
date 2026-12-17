@@ -451,16 +451,19 @@ func _physics_process(dt: float) -> void:
 		if mantle_active:
 			advance_mantle(dt)
 			return
+	var launched: bool = ground_jump
 	if jump_buffer > 0.0:
 		if wall_run:
 			wall_kick(direction)
+			launched = true
 		elif not grounded and air_jump_ready:
 			body.velocity.y = DOUBLE_JUMP
 			air_jump_ready = false
 			jump_buffer = 0.0
+			launched = true
 		else:
 			jump_buffer = maxf(0.0,jump_buffer-dt)
-	elif not grounded and not wall_run and not ground_jump:
+	if not grounded and not wall_run and not launched:
 		body.velocity.y -= GRAVITY*dt
 	if not wall_run and kick_lock <= 0.0:
 		var target := direction*(DASH if sprint else WALK)
