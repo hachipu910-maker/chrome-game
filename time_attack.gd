@@ -1,6 +1,15 @@
 extends Node3D
-# Time attack prototype: no external assets, no changes to player movement.
-const SAVE_PATH: String = "user://chrome_time_attack_circuit_01.cfg"
+# Figure-eight ascent. Geometry only; no images or external assets.
+const SAVE_PATH: String = "user://chrome_time_attack_figure8_01.cfg"
+const LAPS: int = 3
+const LAP_RISE: float = 28.0
+const SAMPLE_STEP: float = 4.2
+const RADIUS_X: float = 27.0
+const RADIUS_Z: float = 21.0
+const WALL_THICK: float = 0.65
+var route: Array[Vector3] = []
+var route_t: Array[float] = []
+var route_s: Array[float] = []
 var gates: Array[Vector3] = []
 var gate_widths: Array[float] = []
 var gate_heights: Array[float] = []
@@ -29,6 +38,7 @@ func material(tint: Color, glow: bool = false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = tint
 	m.roughness = 0.86
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	if glow:
 		m.emission_enabled = true
 		m.emission = tint
@@ -81,27 +91,114 @@ func make_gate(at: Vector3, half_width: float, height: float) -> void:
 	block(at+Vector3(0,height,0),Vector3(half_width*2.0+0.2,0.10,0.14),m,false)
 	block(at+Vector3(0,0.013,0),Vector3(half_width*2.0,0.026,0.24),m,false)
 
-# A tall lateral wall with a wide overhead cap prevents an easy roof shortcut.
-# The floor remains open for the full gap. The player can approach from either
-# deck and leave the wall with a kick or slide-button detach.
-func wall_gap(x: float, y: float, takeoff_z: float, landing_z: float) -> void:
-	var center_z: float = (takeoff_z+landing_z)*0.5
-	var length: float = takeoff_z-landing_z
-	var bottom: float = y-10.0
-	var ceiling: float = y+7.4
-	block(Vector3(x,(bottom+ceiling)*0.5,center_z),Vector3(0.65,ceiling-bottom,length-5.0),wall)
-	# The cap extends well beyond both faces; its near edge is above jump reach.
-	block(Vector3(0,ceiling+0.22,center_z),Vector3(18,0.44,length+4.0),deck)
-	var inner: float = x-signf(x)*0.35
-	block(Vector3(inner,y+1.15,center_z),Vector3(0.035,0.13,length-5.5),edge,false)
+# The tangent at t=0 points toward -Z, matching the existing spawn.
+func center_at(t: float) -> Vector3:
+	var p := Vector3(RADIUS_X*sin(t),LAP_RISE*t/TAU,-RADIUS_Z*sin(2.0*t))
+	return Basis(Vector3.UP,atan2(RADIUS_X,2.0*RADIUS_Z))*p
 
-func slide_tunnel(x: float, z: float, y: float, width: float) -> void:
-	block(Vector3(x,y+2.64,z),Vector3(width,3.0,4.2),wall)
-	block(Vector3(x,y+1.20,z+2.11),Vector3(width,0.12,0.10),edge,false)
+func tangent_at(t: float) -> Vector3:
+	var d := center_at(t+0.002)-center_at(t-0.002)
+	d.y = 0.0
+	return d.normalized()
 
-func climb_tower(x: float, z: float, top: float, width: float, length: float) -> void:
-	block(Vector3(x,top*0.5,z),Vector3(width,top,length),wall)
-	block(Vector3(x,top+0.014,z),Vector3(width-0.4,0.028,length-0.4),edge,false)
+func half_width(t: float) -> float:
+	var progress: float = clampf(t/(TAU*float(LAPS)),0.0,1.0)
+	# Wider recovery sectors and tighter technical corners.
+	return 3.7+0.65*sin(t*2.0-0.4)+0.55*progress
+
+func sample_route() -> void:
+	route.clear()
+	route_t.clear()
+	route_s.clear()
+	var end_t: float = TAU*float(LAPS)
+	var previous: Vector3 = center_at(0.0)
+	var accumulated: float = 0.0
+	var last_sample: float = 0.0
+	route.append(previous)
+	route_t.append(0.0)
+	route_s.append(0.0)
+	for i in range(1,LAPS*480+1):
+		var t: float = end_t*float(i)/float(LAPS*480)
+		var p: Vector3 = center_at(t)
+		accumulated += previous.distance_to(p)
+		previous = p
+		if accumulated-last_sample >= SAMPLE_STEP or i == LAPS*480:
+			route.append(p)
+			route_t.append(t)
+			route_s.append(accumulated)
+			last_sample = accumulated
+
+# Adjacent wall segments share exact endpoints, unlike overlapping box faces.
+# Each collision is a convex prism. Mesh surfaces are emitted as triangles.
+func wall_prism(a: Vector3,b: Vector3,outer_a: Vector3,outer_b: Vector3,side: int) -> void:
+	var bottom: float = -4.4
+	var top: float = 7.4
+	var vertices := PackedVector3Array([
+		a+Vector3.UP*bottom,b+Vector3.UP*bottom,outer_b+Vector3.UP*bottom,outer_a+Vector3.UP*bottom,
+		a+Vector3.UP*top,b+Vector3.UP*top,outer_b+Vector3.UP*top,outer_a+Vector3.UP*top
+	])
+	var indices: Array[int] = [0,1,5,0,5,4, 1,2,6,1,6,5, 2,3,7,2,7,6, 3,0,4,3,4,7, 4,5,6,4,6,7, 3,2,1,3,1,0]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(wall)
+	for i in range(0,indices.size(),3):
+		surface.add_vertex(vertices[indices[i]])
+		surface.add_vertex(vertices[indices[i+1] if side > 0 else indices[i+2]])
+		surface.add_vertex(vertices[indices[i+2] if side > 0 else indices[i+1]])
+	surface.generate_normals()
+	var visual := MeshInstance3D.new()
+	visual.mesh = surface.commit()
+	add_child(visual)
+	var body := StaticBody3D.new()
+	body.add_to_group("course_wall")
+	add_child(body)
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = vertices
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	body.add_child(collider)
+
+func create_wall_segment(i: int, side: int) -> void:
+	var pa: Vector3 = route[i]
+	var pb: Vector3 = route[i+1]
+	var ta: float = route_t[i]
+	var tb: float = route_t[i+1]
+	var na: Vector3 = tangent_at(ta).cross(Vector3.UP)*float(side)
+	var nb: Vector3 = tangent_at(tb).cross(Vector3.UP)*float(side)
+	var wa: float = half_width(ta)
+	var wb: float = half_width(tb)
+	wall_prism(pa+na*wa,pb+nb*wb,pa+na*(wa+WALL_THICK),pb+nb*(wb+WALL_THICK),side)
+
+func route_section(i: int) -> void:
+	var direction: Vector3 = tangent_at(route_t[i])
+	section(route[i],atan2(-direction.x,-direction.z))
+
+func build_figure8() -> void:
+	sample_route()
+	# Thin walls and occasional rest decks. Long unsupported intervals
+	# cannot be cleared at normal running speed with a single double jump.
+	for i in range(route.size()-1):
+		create_wall_segment(i,-1)
+		create_wall_segment(i,1)
+	section(Vector3.ZERO,0.0)
+	platform(0,5,0,7.0,16.0)
+	gate(Vector3(0,0,1.5),3.1,3.0,"START")
+	var next_marker: float = 20.0
+	var next_deck: float = 53.0
+	var last: int = route.size()-1
+	for i in range(1,last):
+		if route_s[i] >= next_marker:
+			route_section(i)
+			var lap: int = mini(LAPS,1+int(route_t[i]/TAU))
+			gate(Vector3(0,-2.2,0),half_width(route_t[i])-0.20,8.0,"LAP %d / %d" % [lap,LAPS])
+			next_marker += 20.0
+		if route_s[i] >= next_deck:
+			route_section(i)
+			platform(0,0,0,half_width(route_t[i])*2.0-0.25,9.0)
+			next_deck += 53.0
+	route_section(last)
+	platform(0,-2,0,half_width(route_t[last])*2.0-0.2,14.0)
+	gate(Vector3(0,0,-3),half_width(route_t[last])-0.25,3.4,"FINISH")
 
 func _ready() -> void:
 	var env := Environment.new()
@@ -121,74 +218,10 @@ func _ready() -> void:
 	deck = material(Color("#465365"))
 	edge = material(Color("#a6bdcf"))
 	wall = material(Color("#537587"))
-	# CIRCUIT 01: four connected sectors, three turns, different movement rhythms.
-	# A: acceleration, hurdle choices, mandatory wall gap, high exit.
-	section(Vector3.ZERO,0.0)
-	platform(0,-8,0,10,40)
-	gate(Vector3(0,0,4),3.2,4.5,"START")
-	block(Vector3(0,0.32,-7),Vector3(6,0.64,1.1),wall)
-	block(Vector3(1.7,0.85,-16),Vector3(4.5,1.7,1.1),wall)
-	gate(Vector3(0,0,-22),3.5,2.6,"HURDLES")
-	wall_gap(-4.8,0,-28,-54)
-	platform(0,-60,0,10,12)
-	gate(Vector3(0,0,-60),4.0,3.2,"WALL EXIT")
-	# A genuine 6 m ascent; landing on the front face is intentional.
-	climb_tower(0,-79,6.0,8,12)
-	gate(Vector3(0,6,-79),3.2,2.6,"HIGH DECK")
-	platform(0,-96,6,12,22)
-	gate(Vector3(0,6,-94),4.4,2.6,"TURN RIGHT")
-	# B: 90-degree turn, tunnel, alternate routes, long descending jump.
-	section(Vector3(0,0,-100),-PI*0.5)
-	platform(0,-14,6,6,26)
-	slide_tunnel(0,-14,6,6)
-	gate(Vector3(0,6,-14),2.3,1.08,"SLIDE")
-	# Direct line: a narrow center island. Safer line: three wider offset pads.
-	# Both reconverge before the next gate, so either route is valid.
-	platform(0,-41,6,2.2,4.0)
-	platform(5.2,-31,6,4.0,7.0)
-	platform(7.8,-43,6,4.0,8.0)
-	platform(5.0,-52,6,4.0,7.0)
-	platform(0,-62,6,10,14)
-	gate(Vector3(0,6,-63),4.0,2.8,"ROUTES REJOIN")
-	platform(-3,-82,2,6,12)
-	gate(Vector3(-3,2,-82),2.4,3.5,"LONG DROP")
-	platform(0,-101,2,12,20)
-	gate(Vector3(0,2,-101),4.4,2.8,"TURN RIGHT")
-	# C: another turn, stacked towers, then a descending zigzag.
-	section(Vector3(105,0,-100),PI)
-	platform(0,-14,2,7,26)
-	climb_tower(0,-39,8.0,7.5,12)
-	gate(Vector3(0,8,-39),2.8,2.8,"TOWER ONE")
-	climb_tower(2,-56,13.0,7.5,12)
-	gate(Vector3(2,13,-56),2.8,2.8,"TOWER TWO")
-	platform(-4,-72,10,4.5,8)
-	gate(Vector3(-4,10,-72),1.8,3.2,"DIAGONAL DROP")
-	platform(4,-85,8,4.5,8)
-	gate(Vector3(4,8,-85),1.8,3.2,"REVERSE JUMP")
-	platform(0,-105,7,12,20)
-	gate(Vector3(0,7,-105),4.5,3.2,"TURN LEFT")
-	# D: 90-degree turn, opposite wall gap, descent and a speed finish.
-	section(Vector3(105,0,8),-PI*0.5)
-	platform(0,-13,7,10,24)
-	wall_gap(4.8,7,-25,-51)
-	platform(0,-58,7,10,14)
-	gate(Vector3(0,7,-58),4.0,3.0,"WALL EXIT")
-	platform(2,-78,4,6,12)
-	gate(Vector3(2,4,-78),2.5,3.5,"DROP")
-	platform(0,-96,4,10,24)
-	# Pick a fast central vault or the longer outside line.
-	block(Vector3(0,5.15,-96),Vector3(4.2,2.3,4.0),wall)
-	gate(Vector3(0,4,-105),4.0,3.0,"VAULT OR BYPASS")
-	platform(-2,-120,4,3.0,6)
-	gate(Vector3(-2,4,-120),1.1,2.6,"PRECISION")
-	platform(0,-147,0,8,30)
-	slide_tunnel(0,-143,0,8)
-	gate(Vector3(0,0,-143),3.0,1.08,"FINAL SLIDE")
-	block(Vector3(2.6,0.4,-151),Vector3(2.8,0.8,1.4),wall)
-	gate(Vector3(0,0,-157),3.0,3.0,"FINISH")
+	build_figure8()
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
-		best_ms = int(cfg.get_value("circuit_01","best_ms",-1))
+		best_ms = int(cfg.get_value("figure8_01","best_ms",-1))
 	make_hud()
 	reset_run()
 
@@ -281,7 +314,7 @@ func _physics_process(_dt: float) -> void:
 				best_ms = finish_ms
 				record = true
 				var cfg := ConfigFile.new()
-				cfg.set_value("circuit_01","best_ms",best_ms)
+				cfg.set_value("figure8_01","best_ms",best_ms)
 				cfg.save(SAVE_PATH)
 		next_gate += 1
 		update_gates()
@@ -302,7 +335,7 @@ func update_hud() -> void:
 	elif running:
 		detail_label.text = "%d/%d  %s  %s" % [next_gate-1,gates.size()-1,gate_names[next_gate],gate_hint()]
 	else:
-		detail_label.text = "CIRCUIT 01  |  CROSS START  |  BEST "+time_text(best_ms)
+		detail_label.text = "FIGURE 8  |  CROSS START  |  BEST "+time_text(best_ms)
 
 func gate_hint() -> String:
 	if not is_instance_valid(game) or next_gate >= gates.size():
@@ -320,7 +353,7 @@ func gate_hint() -> String:
 		heading = "RIGHT"
 	elif angle< -30.0:
 		heading = "LEFT"
-	return "%s %dm" % [heading,roundi(Vector2(delta.x,delta.z).length())]
+	return "%s %dm  |  UP %dm" % [heading,roundi(Vector2(delta.x,delta.z).length()),roundi(delta.y)]
 
 func _process(_dt: float) -> void:
 	update_hud()

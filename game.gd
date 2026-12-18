@@ -9,8 +9,13 @@ const WALL_LIMIT: float = 1.4
 const CLIMB_SPEED: float = 5.8
 const CLIMB_LOOK_UP_DEG: float = 60.0
 const CLIMB_LOOK_TIME: float = 0.18
-const KICK_SIDE: float = 9.5
-const KICK_UP: float = 9.5
+const KICK_SIDE: float = 10.8
+const KICK_UP: float = 10.4
+const KICK_FORWARD: float = 12.5
+const AIR_ACCEL: float = 31.0
+const AIR_TURN_ACCEL: float = 39.0
+const AIR_MAX: float = 19.0
+const WALL_KICK_GRACE: float = 0.12
 const DOUBLE_JUMP: float = 8.1
 const MANTLE_DURATION: float = 0.48
 const SLIDE_SPEED: float = 13.0
@@ -101,6 +106,7 @@ var wall_time: float = 0.0
 var wall_normal := Vector3.ZERO
 var wall_run_dir := Vector3.ZERO
 var kick_lock: float = 0.0
+var wall_kick_grace: float = 0.0
 var climb_look_elapsed: float = CLIMB_LOOK_TIME
 var climb_look_start: float = 0.0
 var climb_look_target: float = 0.0
@@ -138,7 +144,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.fov = 82.0
 	camera.near = 0.06
-	camera.far = 175.0
+	camera.far = 200.0
 	head.add_child(camera)
 	camera.current = true
 	var avatar := Node3D.new()
@@ -328,6 +334,7 @@ func reset() -> void:
 	wall_time = 0.0
 	reattach_delay = 0.0
 	kick_lock = 0.0
+	wall_kick_grace = 0.0
 	air_jump_ready = true
 	air_jump_climb_ready = false
 	step_end = Vector3.ZERO
@@ -404,6 +411,7 @@ func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vect
 		begin_climb()
 	else:
 		state = MoveState.WALL_RUN
+		wall_kick_grace = WALL_KICK_GRACE
 		climb_look_elapsed = CLIMB_LOOK_TIME
 	air_jump_climb_ready = false
 	wall_time = WALL_LIMIT
@@ -587,9 +595,17 @@ func update_wall(axis: Vector2, direction: Vector3, dt: float) -> void:
 		clear_wall()
 		return
 	var normal: Vector3 = hit["normal"]
-	if int(hit["collider_id"]) != wall_id or normal.dot(wall_normal) < 0.85:
+	var next_id: int = int(hit["collider_id"])
+	# Course walls are a chain of adjacent vertical segments. Preserve a
+	# side-wall run across a gentle seam, but never across an unrelated wall.
+	var collider: Node = hit["collider"] as Node
+	var seam: bool = not wall_climb and is_instance_valid(collider) and collider.is_in_group("course_wall") and normal.dot(wall_normal) >= 0.86
+	if normal.dot(wall_normal) < 0.85 or (next_id != wall_id and not seam):
 		clear_wall()
 		return
+	wall_id = next_id
+	last_wall_id = next_id
+	last_wall_normal = normal
 	wall_point = hit["position"]
 	wall_normal = normal
 	if wall_climb or (sprint and facing_wall(axis,direction,wall_normal)):
@@ -669,18 +685,64 @@ func advance_mantle(dt: float, axis: Vector2, wants_sprint: bool) -> void:
 			body.velocity = direction*(DASH if wants_sprint else WALK)
 
 func wall_kick(direction: Vector3) -> void:
-	var tangent := direction.slide(wall_normal)
-	if not wall_climb and tangent.length_squared() < 0.04:
-		tangent = wall_run_dir
-	var launch := tangent.normalized()*7.5+wall_normal*KICK_SIDE
-	if wall_climb:
-		launch = tangent.limit_length()*4.0+wall_normal*7.5
+	var tangent: Vector3 = Vector3.UP.cross(wall_normal).normalized()
+	var along: float = direction.dot(tangent)
+	if absf(along) < 0.15:
+		along = wall_run_dir.dot(tangent)
+	if absf(along) < 0.15:
+		along = (-body.global_basis.z).dot(tangent)
+	tangent *= 1.0 if along >= 0.0 else -1.0
+	var incoming: Vector3 = Vector3(body.velocity.x,0,body.velocity.z)
+	var forward_speed: float = clampf(maxf(KICK_FORWARD,absf(incoming.dot(tangent))+1.5),KICK_FORWARD,15.0)
+	var launch: Vector3 = (tangent*forward_speed+wall_normal*KICK_SIDE).limit_length(AIR_MAX)
 	body.velocity = Vector3(launch.x,KICK_UP,launch.z)
 	clear_wall()
-	kick_lock = 0.65
-	reattach_delay = 0.12
+	wall_kick_grace = 0.0
+	kick_lock = 0.11
+	reattach_delay = 0.10
+	# Wall kicks refresh the optional mid-air correction jump.
+	air_jump_ready = true
+	air_jump_climb_ready = false
 	jump_buffer = 0.0
 	coyote = 0.0
+
+func try_near_wall_kick(direction: Vector3) -> bool:
+	if reattach_delay > 0.0:
+		return false
+	var best: Dictionary = {}
+	var nearest: float = 0.78
+	var right: Vector3 = body.global_basis.x.normalized()
+	var ahead: Vector3 = -body.global_basis.z.normalized()
+	for ray_dir in [right,-right,ahead,-ahead]:
+		var hit: Dictionary = wall_hit(ray_dir,0.78)
+		if hit.is_empty() or is_blocked_face(hit):
+			continue
+		var point: Vector3 = hit["position"]
+		var distance: float = point.distance_to(body.global_position+Vector3.UP*0.72)
+		if distance <= nearest:
+			nearest = distance
+			best = hit
+	if best.is_empty():
+		return false
+	start_wall(best,false,direction,body.velocity)
+	wall_kick(direction)
+	return true
+
+func air_steer(direction: Vector3, dt: float) -> void:
+	var horizontal := Vector2(body.velocity.x,body.velocity.z)
+	var input_axis := Vector2(direction.x,direction.z)
+	if input_axis.length_squared() <= INPUT_DEADZONE*INPUT_DEADZONE:
+		# Release does not brake away the momentum from a wall kick.
+		return
+	var wish: Vector2 = input_axis.normalized()
+	var speed: float = horizontal.length()
+	var target_speed: float = maxf(DASH*input_axis.length(),speed)
+	var accel: float = AIR_TURN_ACCEL if horizontal.dot(wish) < speed*0.55 else AIR_ACCEL
+	# Rotate existing momentum toward the stick without snapping it to
+	# ground dash speed. Opposite input can still brake and reverse.
+	horizontal = horizontal.move_toward(wish*minf(target_speed,AIR_MAX),accel*dt)
+	body.velocity.x = horizontal.x
+	body.velocity.z = horizontal.y
 
 func perform_double_jump(direction: Vector3) -> void:
 	# Replace the entire launch velocity, including previous wall-kick momentum.
@@ -741,6 +803,7 @@ func _physics_process(dt: float) -> void:
 			var outward: Vector3 = wall_normal*2.0
 			var vertical_speed: float = minf(body.velocity.y,0.0)
 			clear_wall()
+			wall_kick_grace = 0.0
 			body.velocity = tangent+outward+Vector3.UP*vertical_speed
 			reattach_delay = 0.40
 			kick_lock = 0.18
@@ -768,6 +831,7 @@ func _physics_process(dt: float) -> void:
 	var grounded := body.is_on_floor()
 	kick_lock = maxf(0.0,kick_lock-dt)
 	reattach_delay = maxf(0.0,reattach_delay-dt)
+	wall_kick_grace = WALL_KICK_GRACE if state == MoveState.WALL_RUN else maxf(0.0,wall_kick_grace-dt)
 	if grounded:
 		body.velocity.y = 0.0
 		coyote = 0.10
@@ -779,6 +843,7 @@ func _physics_process(dt: float) -> void:
 		last_wall_normal = Vector3.ZERO
 		kick_lock = 0.0
 		reattach_delay = 0.0
+		wall_kick_grace = 0.0
 	else:
 		coyote = maxf(0.0,coyote-dt)
 	# Give an intentional ground jump priority over automatic wall attachment.
@@ -811,6 +876,11 @@ func _physics_process(dt: float) -> void:
 		if wall_run:
 			wall_kick(direction)
 			launched = true
+		elif not grounded and wall_kick_grace > 0.0 and reattach_delay <= 0.0:
+			wall_kick(direction)
+			launched = true
+		elif not grounded and try_near_wall_kick(direction):
+			launched = true
 		elif not grounded and air_jump_ready:
 			perform_double_jump(direction)
 			launched = true
@@ -819,15 +889,19 @@ func _physics_process(dt: float) -> void:
 			jump_buffer = maxf(0.0,jump_buffer-dt)
 	if not grounded and not wall_run and not launched:
 		body.velocity.y -= GRAVITY*dt
-	if not wall_run and kick_lock <= 0.0 and not redirected:
-		var target := direction*(DASH if sprint else WALK)
-		var h := Vector2(body.velocity.x,body.velocity.z).move_toward(Vector2(target.x,target.z),(32.0 if grounded else 13.0)*dt)
-		body.velocity.x = h.x
-		body.velocity.z = h.y
+	if not wall_run and not redirected:
+		if grounded:
+			var target := direction*(DASH if sprint else WALK)
+			var h := Vector2(body.velocity.x,body.velocity.z).move_toward(Vector2(target.x,target.z),32.0*dt)
+			body.velocity.x = h.x
+			body.velocity.z = h.y
+		elif kick_lock <= 0.0:
+			air_steer(direction,dt)
 	var incoming := body.velocity
 	body.move_and_slide()
 	if body.is_on_floor():
 		clear_wall()
+		wall_kick_grace = 0.0
 		air_jump_ready = true
 		air_jump_climb_ready = false
 		if slide_queued:

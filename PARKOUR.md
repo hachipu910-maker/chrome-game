@@ -1,20 +1,14 @@
-# CHROME / TIME TRIAL — CIRCUIT 01
+# CHROME / FIGURE 8
 
-Open project.godot in Godot / Xogot and run the main scene.
+Godot / Xogot movement prototype. Open project.godot and run the main scene.
 
-One roughly 474 m continuous time-trial route: 20 ordered gates, four connected sectors, three right-angle turns, automatic timing, a separate local best, immediate retry and fall reset. No third-party assets.
+Three continuous ascending figure-eight laps; 28 m rise per lap, 84 m total. The route crosses itself at different elevations. Both sides have continuous segmented collision walls, varying in width; sparse recovery platforms separate long open-air sections. Ordered gates guide the route and keep a separate personal best. No art assets, textures, or images added.
 
-- A: hurdles, long wall-run gap, climb to the high deck.
-- B: low tunnel, narrow direct island or wider offset pads, descending jump.
-- C: two tower ascents, descending alternating jumps.
-- D: opposite-side wall-run gap, descent, vault/bypass choice, precision landing and final slide.
+## Movement
+- Ground controls and slide unchanged. SLIDE detaches from side wall runs.
+- Stronger air steering (31–39 m/s²), horizontal momentum retained when the stick is released, 19 m/s air-steering cap.
+- Wall kicks launch outward at 10.8 m/s and along the wall at 12.5–15 m/s, with 10.4 m/s vertical speed and a short launch lock.
+- Side wall runs continue across gentle course-wall seams. Near-wall jump input and a short wall-contact grace window assist chaining. Wall kicks refresh the optional double jump.
+- Touch: left stick, right drag, JUMP, SLIDE, RETRY. Keyboard WASD/Shift/Space/C/R.
 
-Gates follow the direction of each sector. The HUD points toward the next gate and displays the horizontal distance. Both branch routes merge at the same gate; no action counters are required.
-
-## Controls
-Touch: left stick (full deflection to sprint), right drag to look, JUMP, SLIDE, RETRY. SLIDE detaches from side-wall running without jumping. Keyboard: WASD, Shift, Space, C, R; mouse drag to look. Wall-running, wall climbing, wall kicks, double jumps, sliding, mantle and low steps are retained.
-
-## Source
-game.gd: movement and camera. time_attack.gd: route, gates and timing. hud.gd: input and movement HUD. avatar.gd: first-person arms. main.tscn and project.godot: project setup. The independent browser ADV remains available.
-
-Route traversal, shortcut prevention and performance have not been verified on Xogot hardware.
+This is a geometry and movement prototype, not a verified finished course. Xogot runtime, frame rate, traversability and shortcut resistance require device testing.
