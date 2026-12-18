@@ -1,12 +1,18 @@
 extends Node3D
 # Figure-eight ascent. Geometry only; no images or external assets.
-const SAVE_PATH: String = "user://chrome_time_attack_figure8_01.cfg"
+const SAVE_PATH: String = "user://chrome_time_attack_figure8_mixed_01.cfg"
 const LAPS: int = 3
 const LAP_RISE: float = 28.0
 const SAMPLE_STEP: float = 3.5
 const RADIUS_X: float = 36.0
 const RADIUS_Z: float = 20.0
 const WALL_THICK: float = 0.65
+const CORNER_STEP: float = PI/5.0
+const CORNER_BEVEL: float = 0.18
+const ANGULAR_POINTS: Array[Vector2] = [
+	Vector2(0,0),Vector2(25,-20),Vector2(44,-13),Vector2(44,13),Vector2(25,20),
+	Vector2(0,0),Vector2(-25,-20),Vector2(-44,-13),Vector2(-44,13),Vector2(-25,20)
+]
 var route: Array[Vector3] = []
 var route_t: Array[float] = []
 var route_s: Array[float] = []
@@ -93,8 +99,37 @@ func make_gate(at: Vector3, half_width: float, height: float) -> void:
 	block(at+Vector3(0,0.013,0),Vector3(half_width*2.0,0.026,0.24),m,false)
 
 # The tangent at t=0 points toward -Z, matching the existing spawn.
+func polygon_point(t: float) -> Vector2:
+	var index: int = floori(t/CORNER_STEP)
+	var ratio: float = t/CORNER_STEP-float(index)
+	var a: Vector2 = ANGULAR_POINTS[posmod(index,10)]
+	var b: Vector2 = ANGULAR_POINTS[posmod(index+1,10)]
+	return a.lerp(b,ratio)
+
+func angular_point(t: float) -> Vector2:
+	var index: int = roundi(t/CORNER_STEP)
+	var vertex_t: float = float(index)*CORNER_STEP
+	var local_t: float = t-vertex_t
+	if absf(local_t) >= CORNER_BEVEL:
+		return polygon_point(t)
+	var u: float = (local_t+CORNER_BEVEL)/(2.0*CORNER_BEVEL)
+	var a: Vector2 = polygon_point(vertex_t-CORNER_BEVEL)
+	var b: Vector2 = ANGULAR_POINTS[posmod(index,10)]
+	var d: Vector2 = polygon_point(vertex_t+CORNER_BEVEL)
+	return a.lerp(b,u).lerp(b.lerp(d,u),u)
+
+func angular_weight(t: float) -> float:
+	# Lap 1 curved; lap 2 one angular lobe and one curved lobe;
+	# lap 3 angular on both lobes. Blend near crossings only.
+	var lap_two_in: float = smoothstep(TAU,TAU+0.42,t)
+	var lap_two_out: float = 1.0-smoothstep(3.0*PI-0.42,3.0*PI,t)
+	var lap_three: float = smoothstep(2.0*TAU,2.0*TAU+0.42,t)
+	return maxf(lap_two_in*lap_two_out,lap_three)
+
 func center_at(t: float) -> Vector3:
-	var p := Vector3(RADIUS_X*sin(t),LAP_RISE*t/TAU,-RADIUS_Z*sin(2.0*t))
+	var curved := Vector2(RADIUS_X*sin(t),-RADIUS_Z*sin(2.0*t))
+	var flat: Vector2 = curved.lerp(angular_point(t),angular_weight(t))
+	var p := Vector3(flat.x,LAP_RISE*t/TAU,flat.y)
 	return Basis(Vector3.UP,atan2(RADIUS_X,2.0*RADIUS_Z))*p
 
 func tangent_at(t: float) -> Vector3:
@@ -146,6 +181,7 @@ func wall_prism(a: Vector3,b: Vector3,outer_a: Vector3,outer_b: Vector3,side: in
 	var body := StaticBody3D.new()
 	body.position = (a+b+outer_a+outer_b)*0.25
 	body.add_to_group("course_wall")
+	body.set_meta("course_side",side)
 	add_child(body)
 	var shape := ConvexPolygonShape3D.new()
 	var local_vertices := PackedVector3Array()
@@ -190,19 +226,19 @@ func build_figure8() -> void:
 	platform(0,5,0,7.0,16.0)
 	gate(Vector3(0,0,1.5),3.1,3.0,"START")
 	var next_marker: float = 20.0
-	var next_deck: float = 47.0
+	var next_deck: float = 42.0
 	var last: int = route.size()-1
 	for i in range(1,last):
 		if route_s[i] >= next_marker:
 			route_section(i)
 			var lap: int = mini(LAPS,1+int(route_t[i]/TAU))
-			gate(Vector3(0,-2.2,0),half_width(route_t[i])-0.20,8.0,"LAP %d / %d" % [lap,LAPS])
+			gate(Vector3(0,-3.7,0),half_width(route_t[i])-0.08,10.5,"LAP %d / %d" % [lap,LAPS])
 			next_marker += 20.0
 		if route_s[i] >= next_deck:
 			route_section(i)
 			platform(0,0,0,half_width(route_t[i])*2.0-0.25,9.0)
 			# Recovery spacing varies between laps rather than repeating.
-			var interval: float = 47.0 if route_t[i] < TAU else (53.0 if route_t[i] < TAU*2.0 else 59.0)
+			var interval: float = 42.0 if route_t[i] < TAU else (48.0 if route_t[i] < TAU*2.0 else 54.0)
 			next_deck += interval
 	route_section(last)
 	platform(0,-2,0,half_width(route_t[last])*2.0-0.2,14.0)
@@ -229,7 +265,7 @@ func _ready() -> void:
 	build_figure8()
 	var cfg := ConfigFile.new()
 	if cfg.load(SAVE_PATH) == OK:
-		best_ms = int(cfg.get_value("figure8_01","best_ms",-1))
+		best_ms = int(cfg.get_value("figure8_mixed_01","best_ms",-1))
 	make_hud()
 	reset_run()
 
@@ -328,7 +364,7 @@ func _physics_process(_dt: float) -> void:
 				best_ms = finish_ms
 				record = true
 				var cfg := ConfigFile.new()
-				cfg.set_value("figure8_01","best_ms",best_ms)
+				cfg.set_value("figure8_mixed_01","best_ms",best_ms)
 				cfg.save(SAVE_PATH)
 		next_gate += 1
 		update_gates()

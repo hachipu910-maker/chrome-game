@@ -1,14 +1,11 @@
-# CHROME / FIGURE 8
+# CHROME / FIGURE 8 MIXED
 
-Godot / Xogot movement prototype. Open project.godot and run the main scene.
-
-Three continuous ascending figure-eight laps (roughly 700 m along the centerline); 28 m rise per lap, 84 m total. The route crosses itself at different elevations. Both sides have continuous segmented collision walls, varying in width; sparse recovery platforms with increasing spacing separate long open-air sections. Wall visuals share a mesh; collision shapes are local convex prisms. Ordered gates guide the route and keep a separate personal best. No art assets, textures, or images added.
+Geometry-only Godot / Xogot prototype. Three ascending laps (84 m elevation). Lap 1 curved; lap 2 mixes a polygonal lobe and curved lobe; lap 3 polygonal with beveled corners and straight sections. Both walls have stable left/right identities across collider seams. Sparse recovery decks, directional gates, local best, retry and fall reset. No generated images or extra art.
 
 ## Movement
-- Ground controls and slide unchanged. SLIDE detaches from side wall runs.
-- Stronger air steering (31–39 m/s²), horizontal momentum retained when the stick is released, 19 m/s air-steering cap.
-- Wall kicks launch outward at 10.8 m/s and along the wall at 12.5–15 m/s, with 10.4 m/s vertical speed and a short launch lock.
-- Side wall runs continue across gentle course-wall seams. Near-wall jump input and a short wall-contact grace window assist chaining. Wall kicks refresh the optional double jump.
-- Touch: left stick, right drag, JUMP, SLIDE, RETRY. Keyboard WASD/Shift/Space/C/R.
+- Wall run has no time limit. Track actual tangential horizontal distance. First 10 m hold height, then descend at 0.12 m per metre. First 18 m preserve entry speed, then progressively stronger exponential loss, reaching min(entry speed, 6 m/s) at 50 m. Same-side recontact retains fatigue; opposite side or landing resets it. SLIDE detaches with current tangential speed.
+- Air control scales from 31 to 78 m/s² with movement/input angle 30–90 degrees and stick deflection. Air speed cap 24 m/s.
+- Wall kicks carry forward momentum; optional double jump refreshes after a wall kick or landing. Brief wall-contact grace, eight-direction near-wall probes, launch-frame priority and quick-tap buffering.
+- Course walls use side runs and kicks rather than automatic frontal climbs; other geometry still supports the original climb/mantle. Jump takes priority over opportunistic attachment, and a correction jump moving away from a wall is not stolen by a nearby ray hit.
 
-This is a geometry and movement prototype, not a verified finished course. Xogot runtime, frame rate, traversability and shortcut resistance require device testing.
+Touch: left stick, right drag, JUMP, SLIDE, RETRY. Keyboard WASD/Shift/Space/C/R. Physical traversal, mobile multi-touch timing and performance still require Godot/Xogot runtime testing.
