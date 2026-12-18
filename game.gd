@@ -50,7 +50,6 @@ const INPUT_DEADZONE: float = 0.10
 
 enum MoveState { FREE, WALL_RUN, WALL_CLIMB, MANTLE, STEP_UP, SLIDE }
 const SPAWN := Vector3(0, 0.1, 8)
-var course: Node3D
 var body: CharacterBody3D
 var player_collider: CollisionShape3D
 var player_capsule: CapsuleShape3D
@@ -121,11 +120,10 @@ var climb_look_start: float = 0.0
 var climb_look_target: float = 0.0
 
 func _ready() -> void:
-	course = Node3D.new()
-	course.name = "TimeAttack"
-	course.set_script(preload("res://time_attack.gd"))
-	course.set("game",self)
-	add_child(course)
+	var test_space := Node3D.new()
+	test_space.name = "MovementTest"
+	test_space.set_script(preload("res://movement_test.gd"))
+	add_child(test_space)
 	body = CharacterBody3D.new()
 	body.name = "Player"
 	body.floor_snap_length = 0.2
@@ -357,8 +355,6 @@ func reset() -> void:
 	mantle_elapsed = 0.0
 	stick = Vector2.ZERO
 	sprint = false
-	if is_instance_valid(course):
-		course.call("reset_run")
 
 func _input(event: InputEvent) -> void:
 	if body == null:
