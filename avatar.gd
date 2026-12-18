@@ -6,6 +6,10 @@ const UPPER_LENGTH: float = 0.32
 const FOREARM_LENGTH: float = 0.34
 const INWARD_SWING: float = 0.22
 const FIGURE_EIGHT_SWING: float = 0.12
+const SHOULDER_HALF_WIDTH: float = 0.39
+const JUMP_HAND_HALF_WIDTH: float = 0.41
+const JUMP_HAND_HEIGHT: float = 0.22
+const JUMP_HAND_DEPTH: float = -0.46
 var game: Node3D
 var player: CharacterBody3D
 var hands: Array[Node3D] = []
@@ -31,7 +35,7 @@ func _ready() -> void:
 	for side in [-1,1]:
 		var x: float = float(side)
 		var hand := Node3D.new()
-		hand.position = Vector3(x*0.27,-0.44,-0.58)
+		hand.position = Vector3(x*SHOULDER_HALF_WIDTH,-0.44,-0.58)
 		add_child(hand)
 		hands.append(hand)
 		var upper := part(self,Vector3.ZERO,Vector3(0.13,1.0,0.14),suit)
@@ -71,7 +75,7 @@ func part(parent: Node3D, at: Vector3, dimensions: Vector3, color: Color, angles
 	return visual
 
 func shoulder_position(side: float) -> Vector3:
-	return Vector3(side*0.29,-0.36,0.02)
+	return Vector3(side*SHOULDER_HALF_WIDTH,-0.36,0.02)
 
 # Solve a two-bone reach target with a down/outward elbow pole. Both
 # segments retain their actual lengths even during state transitions.
@@ -155,7 +159,7 @@ func _process(dt: float) -> void:
 		var show_arm: bool = not sliding or i == slide_arm
 		hands[i].visible = show_arm
 		upper_arms[i].visible = show_arm
-		var target := Vector3(side*0.27,-0.66,-0.28)
+		var target := Vector3(side*SHOULDER_HALF_WIDTH,-0.66,-0.28)
 		var twist: float = side*0.10
 		var upper_goal := Vector3.DOWN
 		var fore_goal := Vector3.FORWARD
@@ -163,17 +167,17 @@ func _process(dt: float) -> void:
 			# Reach over the ledge and then press both palms down.
 			if mantle_t < 0.25:
 				var t: float = smoothstep(0.0,0.25,mantle_t)
-				target = Vector3(side*0.25,lerpf(-0.12,0.16,t),lerpf(-0.58,-0.50,t))
+				target = Vector3(side*0.35,lerpf(-0.12,0.16,t),lerpf(-0.58,-0.50,t))
 				twist = side*lerpf(0.12,0.32,t)
 			else:
 				var t: float = smoothstep(0.25,0.90,mantle_t)
-				target = Vector3(side*lerpf(0.25,0.32,t),lerpf(0.16,-0.52,t),lerpf(-0.50,-0.40,t))
+				target = Vector3(side*lerpf(0.35,0.42,t),lerpf(0.16,-0.52,t),lerpf(-0.50,-0.40,t))
 				twist = side*lerpf(0.32,0.55,t)
 		elif sliding:
 			target = Vector3(side*0.20,-0.18,-0.61)
 			twist = side*0.22
 		elif airborne:
-			target = Vector3(side*0.26,-0.10,-0.61)
+			target = Vector3(side*JUMP_HAND_HALF_WIDTH,JUMP_HAND_HEIGHT,JUMP_HAND_DEPTH)
 			twist = side*0.12
 		else:
 			# Shoulder rotates in a natural forward/back arc, with the
