@@ -21,6 +21,10 @@ const AIR_ACCEL: float = 31.0
 const AIR_TURN_ACCEL: float = 78.0
 const AIR_MAX: float = 24.0
 const WALL_KICK_GRACE: float = 0.12
+const KICK_STEER_TIME: float = 0.90
+const KICK_STEER_KEEP: float = 0.90
+const KICK_REVERSE_DELAY: float = 0.20
+const KICK_REVERSE_INPUT: float = 0.65
 const DOUBLE_JUMP: float = 8.1
 const MANTLE_DURATION: float = 0.48
 const SLIDE_SPEED: float = 13.0
@@ -115,6 +119,10 @@ var fatigue_id: int = 0
 var wall_normal := Vector3.ZERO
 var wall_run_dir := Vector3.ZERO
 var kick_lock: float = 0.0
+var kick_steer_time: float = 0.0
+var kick_steer_normal := Vector2.ZERO
+var kick_steer_speed: float = 0.0
+var kick_reverse_armed: bool = false
 var wall_kick_grace: float = 0.0
 var climb_look_elapsed: float = CLIMB_LOOK_TIME
 var climb_look_start: float = 0.0
@@ -346,6 +354,7 @@ func reset() -> void:
 	wall_run_dir = Vector3.ZERO
 	wall_point = Vector3.ZERO
 	reset_wall_distance()
+	clear_kick_steer()
 	reattach_delay = 0.0
 	kick_lock = 0.0
 	wall_kick_grace = 0.0
@@ -442,6 +451,7 @@ func begin_climb() -> void:
 	climb_look_elapsed = 0.0 if climb_look_target > climb_look_start else CLIMB_LOOK_TIME
 
 func start_wall(hit: Dictionary, climb: bool, direction: Vector3, incoming: Vector3) -> void:
+	clear_kick_steer()
 	wall_id = hit["collider_id"]
 	wall_normal = hit["normal"]
 	wall_point = hit["position"]
@@ -757,6 +767,12 @@ func wall_kick(direction: Vector3) -> void:
 	var forward_speed: float = clampf(maxf(KICK_FORWARD,absf(incoming.dot(tangent))+1.5),KICK_FORWARD,AIR_MAX)
 	var launch: Vector3 = (tangent*forward_speed+wall_normal*KICK_SIDE).limit_length(AIR_MAX)
 	body.velocity = Vector3(launch.x,KICK_UP,launch.z)
+	# Protect the outward component, not the whole launch direction.
+	# Forward input can still steer along the wall and retain momentum.
+	kick_steer_normal = Vector2(wall_normal.x,wall_normal.z).normalized()
+	kick_steer_speed = maxf(0.0,Vector2(launch.x,launch.z).dot(kick_steer_normal))*KICK_STEER_KEEP
+	kick_steer_time = KICK_STEER_TIME
+	kick_reverse_armed = Vector2(direction.x,direction.z).dot(kick_steer_normal) > -0.55
 	clear_wall()
 	wall_kick_grace = 0.0
 	kick_lock = 0.11
@@ -799,12 +815,36 @@ func try_near_wall_kick(direction: Vector3) -> bool:
 	wall_kick(direction)
 	return true
 
+func clear_kick_steer() -> void:
+	kick_steer_time = 0.0
+	kick_steer_speed = 0.0
+	kick_steer_normal = Vector2.ZERO
+	kick_reverse_armed = false
+
+func preserve_kick_crossing(horizontal: Vector2, input_axis: Vector2) -> Vector2:
+	if kick_steer_time <= 0.0:
+		return horizontal
+	var inward: float = -input_axis.dot(kick_steer_normal)
+	# Holding the old wall input through a kick is not a new reversal.
+	if inward < 0.55:
+		kick_reverse_armed = true
+	if kick_reverse_armed and inward >= KICK_REVERSE_INPUT and kick_steer_time <= KICK_STEER_TIME-KICK_REVERSE_DELAY:
+		clear_kick_steer()
+		return horizontal
+	var across: float = clampf(maxf(horizontal.dot(kick_steer_normal),kick_steer_speed),0.0,AIR_MAX)
+	var tangent: Vector2 = horizontal-kick_steer_normal*horizontal.dot(kick_steer_normal)
+	# Preserve the outward floor even when the total speed reaches the cap.
+	var tangent_cap: float = sqrt(maxf(0.0,AIR_MAX*AIR_MAX-across*across))
+	return kick_steer_normal*across+tangent.limit_length(tangent_cap)
+
 func air_steer(direction: Vector3, dt: float) -> void:
 	var horizontal := Vector2(body.velocity.x,body.velocity.z)
 	var input_axis := Vector2(direction.x,direction.z)
 	var magnitude_sq: float = input_axis.length_squared()
 	if magnitude_sq <= INPUT_DEADZONE*INPUT_DEADZONE:
-		# Release does not brake away the momentum from a wall kick.
+		# Release preserves momentum and permits a deliberate new reversal.
+		if kick_steer_time > 0.0:
+			kick_reverse_armed = true
 		return
 	var magnitude: float = sqrt(magnitude_sq)
 	var wish: Vector2 = input_axis/magnitude
@@ -823,10 +863,12 @@ func air_steer(direction: Vector3, dt: float) -> void:
 	# Preserve momentum with forward input, increase steering force
 	# rather than maximum speed during large direction changes.
 	horizontal = horizontal.move_toward(wish*minf(target_speed,AIR_MAX),accel*dt)
+	horizontal = preserve_kick_crossing(horizontal,input_axis)
 	body.velocity.x = horizontal.x
 	body.velocity.z = horizontal.y
 
 func perform_double_jump(direction: Vector3) -> void:
+	clear_kick_steer()
 	# Replace the entire launch velocity, including previous wall-kick momentum.
 	var target := Vector3.ZERO
 	if direction.length_squared() > INPUT_DEADZONE*INPUT_DEADZONE:
@@ -918,6 +960,7 @@ func _physics_process(dt: float) -> void:
 	var grounded := body.is_on_floor()
 	kick_lock = maxf(0.0,kick_lock-dt)
 	reattach_delay = maxf(0.0,reattach_delay-dt)
+	kick_steer_time = maxf(0.0,kick_steer_time-dt)
 	wall_kick_grace = WALL_KICK_GRACE if state == MoveState.WALL_RUN else maxf(0.0,wall_kick_grace-dt)
 	if grounded:
 		body.velocity.y = 0.0
@@ -931,6 +974,7 @@ func _physics_process(dt: float) -> void:
 		kick_lock = 0.0
 		reattach_delay = 0.0
 		wall_kick_grace = 0.0
+		clear_kick_steer()
 		reset_wall_distance()
 	else:
 		coyote = maxf(0.0,coyote-dt)
@@ -995,6 +1039,7 @@ func _physics_process(dt: float) -> void:
 	if body.is_on_floor():
 		clear_wall()
 		wall_kick_grace = 0.0
+		clear_kick_steer()
 		reset_wall_distance()
 		air_jump_ready = true
 		air_jump_climb_ready = false
