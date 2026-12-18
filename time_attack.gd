@@ -3,9 +3,9 @@ extends Node3D
 const SAVE_PATH: String = "user://chrome_time_attack_figure8_01.cfg"
 const LAPS: int = 3
 const LAP_RISE: float = 28.0
-const SAMPLE_STEP: float = 4.2
-const RADIUS_X: float = 27.0
-const RADIUS_Z: float = 21.0
+const SAMPLE_STEP: float = 3.5
+const RADIUS_X: float = 36.0
+const RADIUS_Z: float = 20.0
 const WALL_THICK: float = 0.65
 var route: Array[Vector3] = []
 var route_t: Array[float] = []
@@ -33,6 +33,7 @@ var detail_label: Label
 var deck: StandardMaterial3D
 var edge: StandardMaterial3D
 var wall: StandardMaterial3D
+var wall_surface: SurfaceTool
 
 func material(tint: Color, glow: bool = false) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -138,22 +139,19 @@ func wall_prism(a: Vector3,b: Vector3,outer_a: Vector3,outer_b: Vector3,side: in
 		a+Vector3.UP*top,b+Vector3.UP*top,outer_b+Vector3.UP*top,outer_a+Vector3.UP*top
 	])
 	var indices: Array[int] = [0,1,5,0,5,4, 1,2,6,1,6,5, 2,3,7,2,7,6, 3,0,4,3,4,7, 4,5,6,4,6,7, 3,2,1,3,1,0]
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_material(wall)
 	for i in range(0,indices.size(),3):
-		surface.add_vertex(vertices[indices[i]])
-		surface.add_vertex(vertices[indices[i+1] if side > 0 else indices[i+2]])
-		surface.add_vertex(vertices[indices[i+2] if side > 0 else indices[i+1]])
-	surface.generate_normals()
-	var visual := MeshInstance3D.new()
-	visual.mesh = surface.commit()
-	add_child(visual)
+		wall_surface.add_vertex(vertices[indices[i]])
+		wall_surface.add_vertex(vertices[indices[i+1] if side > 0 else indices[i+2]])
+		wall_surface.add_vertex(vertices[indices[i+2] if side > 0 else indices[i+1]])
 	var body := StaticBody3D.new()
+	body.position = (a+b+outer_a+outer_b)*0.25
 	body.add_to_group("course_wall")
 	add_child(body)
 	var shape := ConvexPolygonShape3D.new()
-	shape.points = vertices
+	var local_vertices := PackedVector3Array()
+	for point in vertices:
+		local_vertices.append(point-body.position)
+	shape.points = local_vertices
 	var collider := CollisionShape3D.new()
 	collider.shape = shape
 	body.add_child(collider)
@@ -177,14 +175,22 @@ func build_figure8() -> void:
 	sample_route()
 	# Thin walls and occasional rest decks. Long unsupported intervals
 	# cannot be cleared at normal running speed with a single double jump.
+	wall_surface = SurfaceTool.new()
+	wall_surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	wall_surface.set_material(wall)
 	for i in range(route.size()-1):
 		create_wall_segment(i,-1)
 		create_wall_segment(i,1)
+	wall_surface.generate_normals()
+	var wall_mesh := MeshInstance3D.new()
+	wall_mesh.mesh = wall_surface.commit()
+	add_child(wall_mesh)
+	wall_surface = null
 	section(Vector3.ZERO,0.0)
 	platform(0,5,0,7.0,16.0)
 	gate(Vector3(0,0,1.5),3.1,3.0,"START")
 	var next_marker: float = 20.0
-	var next_deck: float = 53.0
+	var next_deck: float = 47.0
 	var last: int = route.size()-1
 	for i in range(1,last):
 		if route_s[i] >= next_marker:
@@ -195,7 +201,9 @@ func build_figure8() -> void:
 		if route_s[i] >= next_deck:
 			route_section(i)
 			platform(0,0,0,half_width(route_t[i])*2.0-0.25,9.0)
-			next_deck += 53.0
+			# Recovery spacing varies between laps rather than repeating.
+			var interval: float = 47.0 if route_t[i] < TAU else (53.0 if route_t[i] < TAU*2.0 else 59.0)
+			next_deck += interval
 	route_section(last)
 	platform(0,-2,0,half_width(route_t[last])*2.0-0.2,14.0)
 	gate(Vector3(0,0,-3),half_width(route_t[last])-0.25,3.4,"FINISH")
@@ -301,6 +309,12 @@ func _physics_process(_dt: float) -> void:
 	if not is_instance_valid(player):
 		return
 	var current: Vector3 = player.global_position
+	# A fall onto a previous lap cannot become an unnoticed shortcut.
+	if running and next_gate < gates.size():
+		var lower_gate: int = maxi(0,next_gate-1)
+		if current.y < gates[lower_gate].y-8.0:
+			game.call("reset")
+			return
 	if not finished and next_gate < gates.size() and passed_gate(previous_position,current,next_gate):
 		var now: int = Time.get_ticks_msec()
 		if next_gate == 0:

@@ -2,7 +2,7 @@
 
 Godot / Xogot movement prototype. Open project.godot and run the main scene.
 
-Three continuous ascending figure-eight laps; 28 m rise per lap, 84 m total. The route crosses itself at different elevations. Both sides have continuous segmented collision walls, varying in width; sparse recovery platforms separate long open-air sections. Ordered gates guide the route and keep a separate personal best. No art assets, textures, or images added.
+Three continuous ascending figure-eight laps (roughly 700 m along the centerline); 28 m rise per lap, 84 m total. The route crosses itself at different elevations. Both sides have continuous segmented collision walls, varying in width; sparse recovery platforms with increasing spacing separate long open-air sections. Wall visuals share a mesh; collision shapes are local convex prisms. Ordered gates guide the route and keep a separate personal best. No art assets, textures, or images added.
 
 ## Movement
 - Ground controls and slide unchanged. SLIDE detaches from side wall runs.
