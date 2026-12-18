@@ -1,6 +1,10 @@
 extends Node3D
 # Temporary movement test space. No race course, gates, or timer.
 
+var meshes: Dictionary = {}
+var shapes: Dictionary = {}
+var materials: Dictionary = {}
+
 func add_block(at: Vector3, dims: Vector3, tint: Color, side: int = 0) -> void:
 	var solid := StaticBody3D.new()
 	solid.position = at
@@ -8,19 +12,24 @@ func add_block(at: Vector3, dims: Vector3, tint: Color, side: int = 0) -> void:
 		solid.add_to_group("course_wall")
 		solid.set_meta("course_side",side)
 	add_child(solid)
-	var mesh := BoxMesh.new()
-	mesh.size = dims
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = tint
-	mat.roughness = 0.9
+	if not meshes.has(dims):
+		var mesh := BoxMesh.new()
+		mesh.size = dims
+		meshes[dims] = mesh
+		var shape := BoxShape3D.new()
+		shape.size = dims
+		shapes[dims] = shape
+	if not materials.has(tint):
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = tint
+		mat.roughness = 0.9
+		materials[tint] = mat
 	var visual := MeshInstance3D.new()
-	visual.mesh = mesh
-	visual.material_override = mat
+	visual.mesh = meshes[dims]
+	visual.material_override = materials[tint]
 	solid.add_child(visual)
-	var shape := BoxShape3D.new()
-	shape.size = dims
 	var collision := CollisionShape3D.new()
-	collision.shape = shape
+	collision.shape = shapes[dims]
 	solid.add_child(collision)
 
 func _ready() -> void:

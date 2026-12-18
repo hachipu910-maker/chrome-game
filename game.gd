@@ -106,6 +106,7 @@ var wall_id: int = 0
 var last_wall_id: int = 0
 var last_wall_normal := Vector3.ZERO
 var reattach_delay: float = 0.0
+var wall_decay_scale: float = 1.0/(exp(WALL_DECAY*(WALL_SLOW_END-WALL_SLOW_START))-1.0)
 var wall_distance: float = 0.0
 var wall_entry_speed: float = 0.0
 var wall_run_speed: float = 0.0
@@ -373,7 +374,9 @@ func cast_ray(from_pos: Vector3, to_pos: Vector3) -> Dictionary:
 	return get_world_3d().direct_space_state.intersect_ray(ray_query)
 
 func wall_hit(ray_dir: Vector3, reach: float) -> Dictionary:
-	var origin := body.global_position + Vector3.UP * 0.72
+	return wall_hit_from(body.global_position+Vector3.UP*0.72,ray_dir,reach)
+
+func wall_hit_from(origin: Vector3, ray_dir: Vector3, reach: float) -> Dictionary:
 	var hit := cast_ray(origin,origin+ray_dir*reach)
 	if hit.is_empty():
 		return {}
@@ -408,10 +411,12 @@ func reset_wall_distance() -> void:
 	fatigue_id = 0
 
 func wall_speed_at(distance: float, entry: float) -> float:
+	if distance <= WALL_SLOW_START:
+		return entry
 	var floor_speed: float = minf(entry,WALL_MIN_SPEED)
-	var span: float = WALL_SLOW_END-WALL_SLOW_START
-	var excess: float = clampf(distance-WALL_SLOW_START,0.0,span)
-	var loss: float = (exp(WALL_DECAY*excess)-1.0)/(exp(WALL_DECAY*span)-1.0)
+	if distance >= WALL_SLOW_END:
+		return floor_speed
+	var loss: float = (exp(WALL_DECAY*(distance-WALL_SLOW_START))-1.0)*wall_decay_scale
 	return lerpf(entry,floor_speed,loss)
 
 func wall_drop_at(distance: float) -> float:
@@ -474,11 +479,13 @@ func clear_wall() -> void:
 
 func try_auto_step(direction: Vector3, dt: float) -> bool:
 	# Grounded movement only. The first ray rejects unobstructed travel.
-	if direction.length_squared() < AUTO_STEP_INPUT*AUTO_STEP_INPUT:
+	var magnitude_sq: float = direction.length_squared()
+	if magnitude_sq < AUTO_STEP_INPUT*AUTO_STEP_INPUT:
 		return false
-	var forward := direction.normalized()
+	var magnitude: float = sqrt(magnitude_sq)
+	var forward: Vector3 = direction/magnitude
 	var feet := body.global_position
-	var speed: float = direction.length()*(DASH if sprint else WALK)
+	var speed: float = magnitude*(DASH if sprint else WALK)
 	var reach: float = maxf(CLIMB_REACH,0.40+speed*dt)
 	var origin := feet+Vector3.UP*0.06
 	var face := cast_ray(origin,origin+forward*reach)
@@ -571,9 +578,12 @@ func try_contact_wall(axis: Vector2, direction: Vector3, incoming: Vector3) -> v
 		return
 	if reattach_delay > 0.0 and not air_jump_climb_ready:
 		return
+	var collision_count: int = body.get_slide_collision_count()
+	if collision_count == 0:
+		return
 	var best: Dictionary = {}
 	var best_score: float = -INF
-	for i in range(body.get_slide_collision_count()):
+	for i in range(collision_count):
 		var collision := body.get_slide_collision(i)
 		for j in range(collision.get_collision_count()):
 			var normal := collision.get_normal(j)
@@ -762,18 +772,22 @@ func try_near_wall_kick(direction: Vector3) -> bool:
 		return false
 	var best: Dictionary = {}
 	var nearest: float = 0.78
-	var right: Vector3 = body.global_basis.x.normalized()
-	var ahead: Vector3 = -body.global_basis.z.normalized()
-	for ray_dir in [right,-right,ahead,-ahead,(right+ahead).normalized(),(right-ahead).normalized(),(-right+ahead).normalized(),(-right-ahead).normalized()]:
-		var hit: Dictionary = wall_hit(ray_dir,0.78)
+	var basis_now: Basis = body.global_basis
+	var right: Vector3 = basis_now.x.normalized()
+	var ahead: Vector3 = -basis_now.z.normalized()
+	var diagonal_a: Vector3 = (right+ahead).normalized()
+	var diagonal_b: Vector3 = (right-ahead).normalized()
+	var origin: Vector3 = body.global_position+Vector3.UP*0.72
+	var incoming: Vector3 = Vector3(body.velocity.x,0.0,body.velocity.z)
+	for ray_dir in [right,-right,ahead,-ahead,diagonal_a,diagonal_b,-diagonal_b,-diagonal_a]:
+		var hit: Dictionary = wall_hit_from(origin,ray_dir,0.78)
 		if hit.is_empty() or is_blocked_face(hit):
 			continue
 		var point: Vector3 = hit["position"]
-		var distance: float = point.distance_to(body.global_position+Vector3.UP*0.72)
+		var distance: float = point.distance_to(origin)
 		var normal: Vector3 = hit["normal"]
 		# A correction jump while already flying away from a wall must
 		# not be consumed by an opportunistic near-wall kick.
-		var incoming: Vector3 = Vector3(body.velocity.x,0.0,body.velocity.z)
 		if incoming.dot(normal) > 0.8 and direction.dot(normal) >= -0.25:
 			continue
 		if distance <= nearest:
@@ -788,15 +802,23 @@ func try_near_wall_kick(direction: Vector3) -> bool:
 func air_steer(direction: Vector3, dt: float) -> void:
 	var horizontal := Vector2(body.velocity.x,body.velocity.z)
 	var input_axis := Vector2(direction.x,direction.z)
-	if input_axis.length_squared() <= INPUT_DEADZONE*INPUT_DEADZONE:
+	var magnitude_sq: float = input_axis.length_squared()
+	if magnitude_sq <= INPUT_DEADZONE*INPUT_DEADZONE:
 		# Release does not brake away the momentum from a wall kick.
 		return
-	var wish: Vector2 = input_axis.normalized()
+	var magnitude: float = sqrt(magnitude_sq)
+	var wish: Vector2 = input_axis/magnitude
 	var speed: float = horizontal.length()
-	var target_speed: float = maxf(DASH*input_axis.length(),speed)
-	var angle: float = rad_to_deg(acos(clampf(horizontal.normalized().dot(wish),-1.0,1.0))) if speed > 0.1 else 0.0
-	var angular_boost: float = smoothstep(30.0,90.0,angle)
-	var stick_boost: float = smoothstep(0.35,0.9,input_axis.length())
+	var target_speed: float = maxf(DASH*magnitude,speed)
+	var angular_boost: float = 0.0
+	var stick_boost: float = smoothstep(0.35,0.9,magnitude)
+	# Avoid inverse trig when the input cannot enter the boost band.
+	if speed > 0.1 and stick_boost > 0.0:
+		var alignment: float = clampf(horizontal.dot(wish)/speed,-1.0,1.0)
+		if alignment <= 0.0:
+			angular_boost = 1.0
+		elif alignment < 0.8660254037844386:
+			angular_boost = smoothstep(30.0,90.0,rad_to_deg(acos(alignment)))
 	var accel: float = lerpf(AIR_ACCEL,AIR_TURN_ACCEL,angular_boost*stick_boost)
 	# Preserve momentum with forward input, increase steering force
 	# rather than maximum speed during large direction changes.
@@ -838,8 +860,9 @@ func update_camera(dt: float) -> void:
 			slide_arm_index = 0
 		elif camera.rotation.z > SLIDE_ARM_SWITCH:
 			slide_arm_index = 1
-	camera.rotation.x = lerpf(camera.rotation.x,0.0,1.0-exp(-12.0*dt))
-	camera.position.y = lerpf(camera.position.y,0.0,1.0-exp(-12.0*dt))
+	var settle: float = 1.0-exp(-12.0*dt)
+	camera.rotation.x = lerpf(camera.rotation.x,0.0,settle)
+	camera.position.y = lerpf(camera.position.y,0.0,settle)
 
 func _physics_process(dt: float) -> void:
 	if body == null:
@@ -854,7 +877,7 @@ func _physics_process(dt: float) -> void:
 	if keyboard:
 		axis = keys.limit_length()
 	slide_lean_input = clampf(axis.x,-1.0,1.0)
-	var wants_sprint: bool = axis.length() >= 0.93 and (not keyboard or Input.is_physical_key_pressed(KEY_SHIFT))
+	var wants_sprint: bool = axis.length_squared() >= 0.93*0.93 and (not keyboard or Input.is_physical_key_pressed(KEY_SHIFT))
 	# Slide cancels a side-wall run without adding a jump or queuing a slide.
 	var ground_slide_press: bool = false
 	if slide_requested:

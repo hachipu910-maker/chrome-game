@@ -7,3 +7,5 @@ The figure-eight course is temporarily removed from main. A flat ground plane an
 Movement code, parameters, camera, arms and input controls are retained. Touch: left stick, right drag, JUMP, SLIDE, RETRY. Keyboard WASD/Shift/Space/C/R. The independent browser ADV is retained.
 
 Xogot runtime testing remains outstanding.
+
+Optimization pass: wall decay denominator cached, no exponent outside decay range; fewer repeated input/vector and camera calculations; eight wall-kick probes and jump priority preserved. HUD caches viewport-relative coordinates; idle avatar skips redundant pose writes; identical test-wall resources are shared. No parameter or course changes. Runtime FPS and collision behavior still need device testing.

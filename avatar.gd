@@ -18,6 +18,7 @@ var materials: Dictionary = {}
 var previous_position := Vector3.ZERO
 var stride: float = 0.0
 var moving_blend: float = 0.0
+var was_idle: bool = false
 
 func _ready() -> void:
 	player = game.get("body") as CharacterBody3D
@@ -35,6 +36,7 @@ func _ready() -> void:
 		hands.append(hand)
 		var upper := part(self,Vector3.ZERO,Vector3(0.13,1.0,0.14),suit)
 		upper.visible = false
+		upper.scale = Vector3(1.0,UPPER_LENGTH,1.0)
 		upper_arms.append(upper)
 		upper_dirs.append(Vector3(0,-1,0))
 		fore_dirs.append(Vector3(0,-0.5,-0.8660254))
@@ -100,7 +102,6 @@ func apply_pose(i: int, side: float, upper_goal: Vector3, fore_goal: Vector3, tw
 	var upper := upper_arms[i]
 	upper.position = (shoulder+elbow)*0.5
 	upper.quaternion = Quaternion(Vector3.UP,upper_dirs[i])
-	upper.scale = Vector3(1.0,UPPER_LENGTH,1.0)
 	# The hand mesh extends backwards along local +Z, exactly to the elbow.
 	var palm_up := Vector3.UP
 	if absf(fore_dirs[i].dot(palm_up)) > 0.95:
@@ -113,7 +114,7 @@ func _process(dt: float) -> void:
 		return
 	var displacement := player.global_position-previous_position
 	previous_position = player.global_position
-	if displacement.length() > 2.5:
+	if displacement.length_squared() > 2.5*2.5:
 		displacement = Vector3.ZERO
 		stride = 0.0
 		moving_blend = 0.0
@@ -123,20 +124,22 @@ func _process(dt: float) -> void:
 	var sliding: bool = game.get("slide_active")
 	var on_step: bool = game.get("step_active")
 	var airborne: bool = not on_wall and not player.is_on_floor() and not on_step
-	var horizontal: float = Vector2(displacement.x,displacement.z).length()
 	var running: bool = not airborne and not mantling and not sliding
 	var real_velocity := player.get_real_velocity()
-	var ground_speed: float = Vector2(real_velocity.x,real_velocity.z).length()
-	var idle: bool = player.is_on_floor() and not on_wall and not mantling and not on_step and not sliding and ground_speed < 0.12
-	visible = not idle
+	var idle: bool = player.is_on_floor() and not on_wall and not mantling and not on_step and not sliding and Vector2(real_velocity.x,real_velocity.z).length_squared() < 0.12*0.12
 	if idle:
-		moving_blend = 0.0
-		for i in range(2):
-			upper_dirs[i] = Vector3.DOWN
-			fore_dirs[i] = Vector3(0,-0.5,-0.8660254)
-			wrist_twists[i] = 0.0
+		if not was_idle:
+			visible = false
+			moving_blend = 0.0
+			for i in range(2):
+				upper_dirs[i] = Vector3.DOWN
+				fore_dirs[i] = Vector3(0,-0.5,-0.8660254)
+				wrist_twists[i] = 0.0
+		was_idle = true
 		return
-	var travel: float = horizontal
+	was_idle = false
+	visible = true
+	var travel: float = Vector2(displacement.x,displacement.z).length()
 	if climbing:
 		travel = maxf(0.0,displacement.y)*(10.5/5.8)
 	if running:
@@ -146,7 +149,7 @@ func _process(dt: float) -> void:
 	moving_blend = lerpf(moving_blend,target_blend,1.0-exp(-9.0*dt))
 	var blend: float = 1.0-exp(-18.0*dt)
 	var mantle_t: float = float(game.get("mantle_progress")) if mantling else 0.0
-	var slide_arm: int = int(game.get("slide_arm_index"))
+	var slide_arm: int = int(game.get("slide_arm_index")) if sliding else 0
 	for i in range(2):
 		var side: float = -1.0 if i == 0 else 1.0
 		var show_arm: bool = not sliding or i == slide_arm

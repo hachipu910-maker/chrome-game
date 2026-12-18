@@ -16,27 +16,44 @@ var last_mode: String = ""
 var last_speed: int = -1
 var last_air_jump: bool = false
 var last_sprint: bool = false
+var layout_size := Vector2.ZERO
+var layout_scale: float = 1.0
+var layout_pad := Vector2.ZERO
+var layout_jump := Vector2.ZERO
+var layout_slide := Vector2.ZERO
+var layout_reset := Vector2.ZERO
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	get_viewport().size_changed.connect(refresh_layout)
+	refresh_layout()
+
+func refresh_layout() -> void:
+	layout_size = get_viewport_rect().size
+	layout_scale = maxf(0.4,minf(layout_size.x/960.0,layout_size.y/540.0))
+	layout_pad = Vector2(140,layout_size.y/layout_scale-113)*layout_scale
+	layout_jump = layout_size-Vector2(125,110)*layout_scale
+	layout_slide = layout_size-Vector2(250,110)*layout_scale
+	layout_reset = Vector2(layout_size.x-95*layout_scale,48*layout_scale)
+	queue_redraw()
 
 func area() -> Vector2:
-	return get_viewport_rect().size
+	return layout_size
 
 func ui_scale() -> float:
-	return maxf(0.4,minf(area().x/960.0,area().y/540.0))
+	return layout_scale
 
 func pad() -> Vector2:
-	return Vector2(140,area().y/ui_scale()-113)*ui_scale()
+	return layout_pad
 
 func jump_pos() -> Vector2:
-	return area()-Vector2(125,110)*ui_scale()
+	return layout_jump
 
 func slide_pos() -> Vector2:
-	return area()-Vector2(250,110)*ui_scale()
+	return layout_slide
 
 func reset_pos() -> Vector2:
-	return Vector2(area().x-95*ui_scale(),48*ui_scale())
+	return layout_reset
 
 func set_axis(p: Vector2) -> void:
 	var v := ((p-origin)/(56.0*ui_scale())).limit_length()
@@ -125,6 +142,9 @@ func motion_label() -> String:
 	return "AUTO DASH" if game.get("sprint") else "WALK"
 
 func _process(_dt: float) -> void:
+	# Fallback for stretch changes that do not resize the native viewport.
+	if get_viewport_rect().size != layout_size:
+		refresh_layout()
 	if not is_instance_valid(game):
 		return
 	var player: CharacterBody3D = game.get("body")
